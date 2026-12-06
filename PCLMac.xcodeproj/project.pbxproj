@@ -16,6 +16,7 @@
 		1A006762C95A2D85FFA40B09 /* GrassPath.png in Resources */ = {isa = PBXBuildFile; fileRef = 607F24AD4A5C19C0DB35717D /* GrassPath.png */; };
 		1B871812E6F8F88F7B4A8D33 /* LICENCE in Resources */ = {isa = PBXBuildFile; fileRef = 3AFBF62ED3B9C4B366FA7983 /* LICENCE */; };
 		1C889B61262DF81DDD25D651 /* EasyTier-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 328F08709DB535345394FD8E /* EasyTier-LICENSE.txt */; };
+		3163924D997122B359302BA9 /* PCLSkinModelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F521AB55E4DAA337F02D66B7 /* PCLSkinModelView.swift */; };
 		35C6410D4F9ED4D7D0E05043 /* Skins in Resources */ = {isa = PBXBuildFile; fileRef = 03C62B881F964865CB5F969F /* Skins */; };
 		373C71F69EE6D8030E564B82 /* VersionModifyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A37CF612A1D52F744171D6F /* VersionModifyView.swift */; };
 		39A3C8099928C12734180B57 /* VersionExportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86D70ADCA3CE4A6DF4077849 /* VersionExportView.swift */; };
@@ -125,6 +126,7 @@
 		E73016E447A040B2165562FE /* PCLSourceIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCLSourceIcons.swift; sourceTree = "<group>"; };
 		EC59394A96C7C7F5A79B8EED /* InstanceNavigation */ = {isa = PBXFileReference; lastKnownFileType = folder; name = InstanceNavigation; path = Resources/InstanceNavigation; sourceTree = SOURCE_ROOT; };
 		F3EE33379FFECE0F20AC6AD4 /* RedstoneLampOn.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = RedstoneLampOn.png; sourceTree = "<group>"; };
+		F521AB55E4DAA337F02D66B7 /* PCLSkinModelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCLSkinModelView.swift; sourceTree = "<group>"; };
 		F6788752924320A9E7714317 /* PCLComboBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCLComboBox.swift; sourceTree = "<group>"; };
 		F7D580D92947BC1D07AB65B2 /* OptiFabric.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = OptiFabric.png; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -169,6 +171,7 @@
 				111E1265C2011BCA11082995 /* PCLControls.swift */,
 				14E9C1AEC56652D249A094EB /* PCLMacApp.swift */,
 				B1A2DBECFFF9B240BB3B426F /* PCLResources.swift */,
+				F521AB55E4DAA337F02D66B7 /* PCLSkinModelView.swift */,
 				E73016E447A040B2165562FE /* PCLSourceIcons.swift */,
 				002CD5202329EDCC484DC752 /* ThemePalette.swift */,
 				29BDF24CA90BD2E59768B280 /* VersionExportStore.swift */,
@@ -383,6 +386,7 @@
 				CF0022AA999197A23F9AAC5B /* PCLControls.swift in Sources */,
 				151D7FD6DF224A718F9FB101 /* PCLMacApp.swift in Sources */,
 				7EB335F8961EABD018E69587 /* PCLResources.swift in Sources */,
+				3163924D997122B359302BA9 /* PCLSkinModelView.swift in Sources */,
 				7EAADCFEA19D82C7C90BAB79 /* PCLSourceIcons.swift in Sources */,
 				D3CAB850738AD2F81D18CD52 /* ThemePalette.swift in Sources */,
 				17B0C43A6EB514CC48573139 /* VersionExportStore.swift in Sources */,

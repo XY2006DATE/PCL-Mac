@@ -26,14 +26,7 @@ struct LauncherView: View {
                                 .opacity(store.globalSettings.backgroundOpacity)
                         }
                         if store.page == .launch && store.globalSettings.homeMode != "blank" { CustomHomepageView() }
-                        if store.page == .launch {
-                            HStack(alignment: .center, spacing: 26) {
-                                PCLAnnouncementPanel()
-                                PCLSkinModelPreview()
-                            }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                            .padding(.trailing, 30)
-                        }
+                        if store.page == .launch { launchOverlay }
                         if store.page != .launch {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: store.page == .versionSettings ? 15 : 22) {
@@ -88,10 +81,23 @@ struct LauncherView: View {
         } message: { Text(store.text(store.errorMessage ?? "")) }
         .onChange(of: store.page) { _, page in
             store.search = ""
-            if page == .downloads && store.minecraftDownloadsAvailable && store.communityState.kind == nil && store.remoteVersions.isEmpty {
+            if page == .downloads && manifestNeedsFetching {
                 Task { await store.fetchManifest() }
             }
         }
+    }
+
+    @ViewBuilder private var launchOverlay: some View {
+        HStack(alignment: .center, spacing: 26) {
+            PCLAnnouncementPanel()
+            PCLSkinModelPreview()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .padding(.trailing, 30)
+    }
+
+    private var manifestNeedsFetching: Bool {
+        store.minecraftDownloadsAvailable && store.communityState.kind == nil && store.remoteVersions.isEmpty
     }
 
     private func sidebarWidth(for windowWidth: CGFloat) -> CGFloat {

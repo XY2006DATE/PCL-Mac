@@ -4,6 +4,7 @@ public enum OfflineSkinModel: String, Codable, Sendable {
     case automatic
     case steve
     case alex
+    case custom
 }
 
 public enum OfflineLoginError: LocalizedError, Equatable {
@@ -38,7 +39,7 @@ public enum OfflineLogin {
     /// PCL intentionally uses its own deterministic UUID, rather than Java's OfflinePlayer MD5.
     /// GetStableHashCode is the UInt64 / UTF-16 implementation from the pinned MeloongCore:
     /// https://github.com/Meloong-Git/MeloongCore/blob/4c60c2962c3b50bc3fe96ed5dd9259b980173580/Shared/Extensions/StringExtensions.cs#L392-L396
-    public static func uuid(for name: String, skinModel: OfflineSkinModel = .automatic) -> String {
+    public static func uuid(for name: String, skinModel: OfflineSkinModel = .automatic, customSkinIsSlim: Bool = false) -> String {
         var hash: UInt64 = 5381
         for unit in name.utf16 { hash = (hash &<< 5) ^ hash ^ UInt64(unit) }
         hash ^= 0xA98F501BC684032F
@@ -49,7 +50,14 @@ public enum OfflineLogin {
         bytes[16] = 57 // PCL's fixed variant nibble 9
         var uuid = String(decoding: bytes, as: UTF8.self)
         guard skinModel != .automatic else { return uuid }
-        let requiredSkin = skinModel == .steve ? "Steve" : "Alex"
+        let requiredSkin: String
+        switch skinModel {
+        case .steve: requiredSkin = "Steve"
+        case .alex: requiredSkin = "Alex"
+        // Mirrors McLoginLegacyUuidWithCustomSkin case 4: the custom skin's model decides the parity.
+        case .custom: requiredSkin = customSkinIsSlim ? "Alex" : "Steve"
+        case .automatic: return uuid
+        }
         // Mirrors McLoginLegacyUuidWithCustomSkin cases 1/2: alter only the final five
         // hex digits until McSkinSex matches. The original wraps FFFFF to 00000,
         // then increments, so the next candidate is deliberately 00001.

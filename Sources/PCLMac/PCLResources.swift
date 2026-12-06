@@ -28,18 +28,27 @@ enum PCLResources {
 struct PCLOfflineSkin: View {
     let playerName: String
     var model: OfflineSkinModel = .automatic
+    var customSkinURL: URL?
     private static let steve = load("Steve")
     private static let alex = load("Alex")
 
     var body: some View {
-        let skin = skinName == "Alex" ? Self.alex : Self.steve
+        let skin = currentSkin
         ZStack {
             if let face = skin.face { Image(decorative: face, scale: 1).resizable().interpolation(.none).frame(width: 60, height: 60) }
             if let hat = skin.hat { Image(decorative: hat, scale: 1).resizable().interpolation(.none).frame(width: 70, height: 70) }
         }
         .frame(width: 80, height: 80)
         .shadow(color: ClassicTheme.blue.opacity(0.20), radius: 6)
-        .accessibilityLabel("离线皮肤 \(skinName)")
+        .accessibilityLabel(model == .custom ? "自定义皮肤" : "离线皮肤 \(skinName)")
+    }
+
+    private var currentSkin: (face: CGImage?, hat: CGImage?) {
+        if model == .custom, let customSkinURL {
+            let loaded = Self.load(contentsOf: customSkinURL)
+            if loaded.face != nil { return loaded }
+        }
+        return skinName == "Alex" ? Self.alex : Self.steve
     }
 
     private var skinName: String {
@@ -47,8 +56,12 @@ struct PCLOfflineSkin: View {
     }
 
     private static func load(_ name: String) -> (face: CGImage?, hat: CGImage?) {
-        guard let url = PCLResources.url(name, extension: "png", subdirectory: "Skins"),
-              let image = NSImage(contentsOf: url), let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return (nil, nil) }
+        guard let url = PCLResources.url(name, extension: "png", subdirectory: "Skins") else { return (nil, nil) }
+        return load(contentsOf: url)
+    }
+
+    private static func load(contentsOf url: URL) -> (face: CGImage?, hat: CGImage?) {
+        guard let image = NSImage(contentsOf: url), let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return (nil, nil) }
         let scale = CGFloat(cg.width) / 64
         return (cg.cropping(to: CGRect(x: 8 * scale, y: 8 * scale, width: 8 * scale, height: 8 * scale)),
                 cg.cropping(to: CGRect(x: 40 * scale, y: 8 * scale, width: 8 * scale, height: 8 * scale)))

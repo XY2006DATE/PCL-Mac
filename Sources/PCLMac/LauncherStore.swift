@@ -3,6 +3,7 @@ import Combine
 import AVFoundation
 import Foundation
 import PCLCore
+import UniformTypeIdentifiers
 
 enum LauncherPage: String, CaseIterable, Identifiable {
     case launch = "开始游戏", library = "版本管理", downloads = "下载游戏", versionSettings = "版本设置", activity = "任务与日志", multiplayer = "联机", settings = "设置", about = "关于"
@@ -109,6 +110,14 @@ struct LauncherPreferences: Codable {
     @Published var offlineSkinModel: OfflineSkinModel = .automatic {
         didSet { defaults.set(offlineSkinModel.rawValue, forKey: Self.offlineSkinKey) }
     }
+    @Published var customSkinIsSlim: Bool = false {
+        didSet { defaults.set(customSkinIsSlim, forKey: Self.customSkinSlimKey) }
+    }
+    var customSkinURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PCL-SwiftUI/CustomSkin.png")
+    }
+    var hasCustomSkin: Bool { FileManager.default.fileExists(atPath: customSkinURL.path) }
 
     let installer = MinecraftInstaller()
     lazy var modLoaderInstaller = ModLoaderInstaller(vanillaInstaller: installer)
@@ -124,6 +133,7 @@ struct LauncherPreferences: Codable {
     private static let preferencesKey = "PCLSwiftUI.preferences.v1"
     private static let offlineHistoryKey = "PCLSwiftUI.offlineNameHistory.v1"
     private static let offlineSkinKey = "PCLSwiftUI.offlineSkinModel.v1"
+    private static let customSkinSlimKey = "PCLSwiftUI.customSkinSlim.v1"
     private var didRestoreOfflineLogin = false
     private var requestedGameStop = false
 
@@ -134,6 +144,11 @@ struct LauncherPreferences: Codable {
         } else { preferences = LauncherPreferences() }
         offlineNameHistory = defaults.stringArray(forKey: Self.offlineHistoryKey) ?? []
         offlineSkinModel = OfflineSkinModel(rawValue: defaults.string(forKey: Self.offlineSkinKey) ?? "") ?? .automatic
+        customSkinIsSlim = defaults.bool(forKey: Self.customSkinSlimKey)
+        if offlineSkinModel == .custom && !hasCustomSkin {
+            offlineSkinModel = .automatic
+            defaults.set(offlineSkinModel.rawValue, forKey: Self.offlineSkinKey)
+        }
         if let mostRecent = offlineNameHistory.first { preferences.playerName = mostRecent }
         for publisher in [versionModState.objectWillChange, versionExportState.objectWillChange, versionModifyState.objectWillChange] {
             publisher.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &versionStateSubscriptions)
@@ -462,6 +477,24 @@ struct LauncherPreferences: Codable {
             if !javaRuntimes.contains(where: { $0.id == runtime.id }) { javaRuntimes.append(runtime) }
             preferences.javaPath = url.path
         }
+    }
+
+    func chooseCustomSkin() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true; panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.png]
+        panel.message = "选择 64×64 或 64×32 的 PNG 皮肤文件"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try OfflineSkinResourcePack.installSkin(from: url, to: customSkinURL)
+            offlineSkinModel = .custom
+            appendLog("已导入自定义皮肤：\(url.lastPathComponent)")
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func clearCustomSkin() {
+        if hasCustomSkin { try? FileManager.default.removeItem(at: customSkinURL) }
+        if offlineSkinModel == .custom { offlineSkinModel = .automatic }
     }
 
     func revealGameDirectory() {

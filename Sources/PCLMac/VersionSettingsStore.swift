@@ -252,7 +252,8 @@ import PCLCore
             extraGameArguments: (profile.extraGameArguments.isEmpty ? globalSettings.gameArguments : profile.extraGameArguments) +
                 (!independentWindow && globalSettings.fullscreen ? " --fullscreen" : ""),
             serverAddress: profile.serverAddress, customInfo: profile.customInfo.isEmpty ? globalSettings.customInfo : profile.customInfo,
-            garbageCollector: profile.garbageCollector == "global" ? globalSettings.garbageCollector : profile.garbageCollector, javaMajorVersion: java.majorVersion)
+            garbageCollector: profile.garbageCollector == "global" ? globalSettings.garbageCollector : profile.garbageCollector, javaMajorVersion: java.majorVersion,
+            customSkinURL: hasCustomSkin ? customSkinURL : nil, customSkinIsSlim: customSkinIsSlim)
     }
 
     func chooseVersionJava() {

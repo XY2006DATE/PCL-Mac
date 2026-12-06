@@ -5,6 +5,14 @@ public struct LaunchPlan: Sendable {
     public let executable: URL
     public let arguments: [String]
     public let workingDirectory: URL
+    public let warnings: [String]
+
+    public init(executable: URL, arguments: [String], workingDirectory: URL, warnings: [String] = []) {
+        self.executable = executable
+        self.arguments = arguments
+        self.workingDirectory = workingDirectory
+        self.warnings = warnings
+    }
 }
 
 enum MinecraftArguments {
@@ -63,7 +71,7 @@ enum MinecraftArguments {
         if let data = try? Data(contentsOf: indexFile), let index = try? JSONSerialization.jsonObject(with: data) as? [String: Any], index["virtual"] as? Bool == true {
             gameAssetsDirectory = try MinecraftVersionMetadata.safeFile(relativePath: "virtual/\(indexID)", under: assetsDirectory)
         }
-        let uuid = OfflineLogin.uuid(for: playerName, skinModel: configuration.offlineSkinModel)
+        let uuid = OfflineLogin.uuid(for: playerName, skinModel: configuration.offlineSkinModel, customSkinIsSlim: configuration.customSkinIsSlim)
         let variables = [
             "auth_player_name": playerName,
             "version_name": configuration.versionID,
@@ -273,7 +281,11 @@ public final class MinecraftLauncher: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: jar.path) else { throw LauncherError.missingFile(jar.lastPathComponent) }
         classpath.append(jar)
         let arguments = try MinecraftArguments.build(metadata: metadata, configuration: configuration, classpath: classpath, nativesDirectory: natives)
-        return LaunchPlan(executable: configuration.javaExecutable, arguments: arguments, workingDirectory: runtimeDirectory)
+        // A broken skin pack must not stop the game from starting, so failures become warnings.
+        var warnings: [String] = []
+        do { try OfflineSkinResourcePack.synchronize(configuration: configuration, metadata: metadata, runtimeDirectory: runtimeDirectory) }
+        catch { warnings.append("自定义离线皮肤未生效：\(error.localizedDescription)") }
+        return LaunchPlan(executable: configuration.javaExecutable, arguments: arguments, workingDirectory: runtimeDirectory, warnings: warnings)
     }
 
     private static func extractNatives(from archive: URL, into destination: URL) throws {
@@ -310,6 +322,7 @@ public final class MinecraftLauncher: @unchecked Sendable {
         defer { lock.lock(); preparing = false; lock.unlock() }
         onOutput("正在检查版本、Java 与原生库……")
         let plan = try Self.makeLaunchPlan(configuration: configuration)
+        plan.warnings.forEach(onOutput)
         let child = Process()
         let output = Pipe()
         child.executableURL = plan.executable

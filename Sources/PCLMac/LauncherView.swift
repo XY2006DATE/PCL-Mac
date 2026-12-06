@@ -173,10 +173,28 @@ struct LauncherView: View {
                             Text("随机").tag(OfflineSkinModel.automatic)
                             Text("Steve").tag(OfflineSkinModel.steve)
                             Text("Alex").tag(OfflineSkinModel.alex)
+                            Text("自定义").tag(OfflineSkinModel.custom)
                         }.pickerStyle(.radioGroup).horizontalRadioGroupLayout().labelsHidden()
                         PCLIconLabel("正版皮肤", icon: "Circle").foregroundStyle(.tertiary).help("此选项尚未移植")
-                        PCLIconLabel("自定义", icon: "Circle").foregroundStyle(.tertiary).help("此选项尚未移植")
                     }.font(.custom("PCL English", size: 13))
+                    if store.offlineSkinModel == .custom {
+                        HStack(spacing: 15) {
+                            settingLabel("皮肤体型")
+                            Picker("皮肤体型", selection: $store.customSkinIsSlim) {
+                                Text("Steve（宽）").tag(false)
+                                Text("Alex（细）").tag(true)
+                            }.pickerStyle(.radioGroup).horizontalRadioGroupLayout().labelsHidden()
+                        }.font(.custom("PCL English", size: 13))
+                        HStack(spacing: 12) {
+                            Spacer().frame(width: 103)
+                            Button("选择图片") { store.chooseCustomSkin() }.buttonStyle(PCLActionStyle(highlight: true))
+                            Button("清除") { store.clearCustomSkin() }.buttonStyle(PCLActionStyle()).disabled(!store.hasCustomSkin)
+                            Text(store.hasCustomSkin ? "已导入自定义皮肤" : "尚未选择皮肤图片")
+                                .font(.custom("PCL English", size: 12)).foregroundStyle(.secondary)
+                        }
+                        Text("自定义皮肤会在启动时打包为资源包并自动启用，无需联网，也不影响正版账号。")
+                            .font(.custom("PCL English", size: 12)).foregroundStyle(.secondary)
+                    }
                 }
             }
             PCLCard(title: "高级选项", collapsible: true, expanded: false) {

@@ -140,7 +140,7 @@ struct ClassicLaunchPanel: View {
                         .background(Color(red: 1, green: 0.93, blue: 0.92), in: RoundedRectangle(cornerRadius: 3))
                         .padding(.bottom, 19)
                 }
-                Button { store.page = .settings } label: { PCLOfflineSkin(playerName: store.preferences.playerName, model: store.offlineSkinModel) }
+                Button { store.page = .settings } label: { PCLOfflineSkin(playerName: store.preferences.playerName, model: store.offlineSkinModel, customSkinURL: store.hasCustomSkin ? store.customSkinURL : nil) }
                     .buttonStyle(.plain).help("皮肤设置")
                 PCLOfflineNameField().padding(.top, 19)
             }.padding(.horizontal, 25).padding(.bottom, 6)

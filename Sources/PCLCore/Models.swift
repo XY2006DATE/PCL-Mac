@@ -50,6 +50,8 @@ public struct LaunchConfiguration: Sendable {
     public var height: Int
     public var extraJVMArguments: String
     public var offlineSkinModel: OfflineSkinModel
+    public var customSkinURL: URL?
+    public var customSkinIsSlim: Bool
     public var runtimeGameDirectory: URL?
     public var extraGameArguments: String
     public var serverAddress: String
@@ -57,7 +59,7 @@ public struct LaunchConfiguration: Sendable {
     public var garbageCollector: String
     public var javaMajorVersion: Int?
 
-    public init(gameDirectory: URL, versionID: String, playerName: String, javaExecutable: URL, memoryMB: Int, width: Int = 1100, height: Int = 700, extraJVMArguments: String = "", offlineSkinModel: OfflineSkinModel = .automatic, runtimeGameDirectory: URL? = nil, extraGameArguments: String = "", serverAddress: String = "", customInfo: String = "", garbageCollector: String = "global", javaMajorVersion: Int? = nil) {
+    public init(gameDirectory: URL, versionID: String, playerName: String, javaExecutable: URL, memoryMB: Int, width: Int = 1100, height: Int = 700, extraJVMArguments: String = "", offlineSkinModel: OfflineSkinModel = .automatic, runtimeGameDirectory: URL? = nil, extraGameArguments: String = "", serverAddress: String = "", customInfo: String = "", garbageCollector: String = "global", javaMajorVersion: Int? = nil, customSkinURL: URL? = nil, customSkinIsSlim: Bool = false) {
         self.gameDirectory = gameDirectory
         self.versionID = versionID
         self.playerName = playerName
@@ -67,6 +69,8 @@ public struct LaunchConfiguration: Sendable {
         self.height = height
         self.extraJVMArguments = extraJVMArguments
         self.offlineSkinModel = offlineSkinModel
+        self.customSkinURL = customSkinURL
+        self.customSkinIsSlim = customSkinIsSlim
         self.runtimeGameDirectory = runtimeGameDirectory
         self.extraGameArguments = extraGameArguments
         self.serverAddress = serverAddress

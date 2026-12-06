@@ -75,6 +75,16 @@ final class OfflineSkinResourcePackTests: XCTestCase {
         }
     }
 
+    func testSlimArmsAreDetectedFromTheArmColumns() throws {
+        XCTAssertFalse(try OfflineSkinResourcePack.isSlim(skin: try decode(armSkin(slim: false))))
+        XCTAssertTrue(try OfflineSkinResourcePack.isSlim(skin: try decode(armSkin(slim: true))))
+        XCTAssertFalse(try OfflineSkinResourcePack.isSlim(skin: try decode(try pngData(width: 64, height: 32))))
+        let file = directory.appendingPathComponent("slim.png")
+        try armSkin(slim: true).write(to: file)
+        XCTAssertTrue(OfflineSkinResourcePack.isSlim(skinAt: file))
+        XCTAssertFalse(OfflineSkinResourcePack.isSlim(skinAt: directory.appendingPathComponent("missing.png")))
+    }
+
     func testApplyWritesPackAndEnablesItInOptionsWithoutLosingOtherSettings() throws {
         let skin = directory.appendingPathComponent("skin.png")
         try pngData(width: 64, height: 64).write(to: skin)
@@ -185,6 +195,32 @@ final class OfflineSkinResourcePackTests: XCTestCase {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    private func decode(_ data: Data) throws -> CGImage {
+        try OfflineSkinResourcePack.decodeSkin(data)
+    }
+
+    /// Paints only the two arms, wide (4 px) or slim (3 px), so detection has to read the layout.
+    private func armSkin(slim: Bool) throws -> Data {
+        let width = slim ? 3 : 4
+        let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.2, green: 0.4, blue: 0.8, alpha: 1))
+        for origin in [(40, 16), (32, 48)] {
+            let (x, y) = (origin.0, origin.1)
+            // Regions are given in image space, so the flipped context needs the height subtracted.
+            for region in [(x, y + 4, 4, 12), (x + 4, y + 4, width, 12), (x + 4 + width, y + 4, 4, 12),
+                           (x + 8 + width, y + 4, width, 12), (x + 4, y, width, 4), (x + 4 + width, y, width, 4)] {
+                context.fill(CGRect(x: region.0, y: 64 - region.1 - region.3, width: region.2, height: region.3))
+            }
+        }
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return output as Data
     }
 
     private func pngData(width: Int, height: Int) throws -> Data {

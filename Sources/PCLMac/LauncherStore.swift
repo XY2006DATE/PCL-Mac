@@ -110,9 +110,8 @@ struct LauncherPreferences: Codable {
     @Published var offlineSkinModel: OfflineSkinModel = .automatic {
         didSet { defaults.set(offlineSkinModel.rawValue, forKey: Self.offlineSkinKey) }
     }
-    @Published var customSkinIsSlim: Bool = false {
-        didSet { defaults.set(customSkinIsSlim, forKey: Self.customSkinSlimKey) }
-    }
+    /// Derived from the imported skin's arm width, never chosen by hand.
+    @Published private(set) var customSkinIsSlim = false
     var customSkinURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("PCL-SwiftUI/CustomSkin.png")
@@ -133,7 +132,6 @@ struct LauncherPreferences: Codable {
     private static let preferencesKey = "PCLSwiftUI.preferences.v1"
     private static let offlineHistoryKey = "PCLSwiftUI.offlineNameHistory.v1"
     private static let offlineSkinKey = "PCLSwiftUI.offlineSkinModel.v1"
-    private static let customSkinSlimKey = "PCLSwiftUI.customSkinSlim.v1"
     private var didRestoreOfflineLogin = false
     private var requestedGameStop = false
 
@@ -144,11 +142,11 @@ struct LauncherPreferences: Codable {
         } else { preferences = LauncherPreferences() }
         offlineNameHistory = defaults.stringArray(forKey: Self.offlineHistoryKey) ?? []
         offlineSkinModel = OfflineSkinModel(rawValue: defaults.string(forKey: Self.offlineSkinKey) ?? "") ?? .automatic
-        customSkinIsSlim = defaults.bool(forKey: Self.customSkinSlimKey)
         if offlineSkinModel == .custom && !hasCustomSkin {
             offlineSkinModel = .automatic
             defaults.set(offlineSkinModel.rawValue, forKey: Self.offlineSkinKey)
         }
+        if hasCustomSkin { customSkinIsSlim = OfflineSkinResourcePack.isSlim(skinAt: customSkinURL) }
         if let mostRecent = offlineNameHistory.first { preferences.playerName = mostRecent }
         for publisher in [versionModState.objectWillChange, versionExportState.objectWillChange, versionModifyState.objectWillChange] {
             publisher.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &versionStateSubscriptions)
@@ -485,10 +483,15 @@ struct LauncherPreferences: Codable {
         panel.allowedContentTypes = [.png]
         panel.message = "选择 64×64 或 64×32 的 PNG 皮肤文件"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        importCustomSkin(from: url)
+    }
+
+    func importCustomSkin(from url: URL) {
         do {
             try OfflineSkinResourcePack.installSkin(from: url, to: customSkinURL)
+            customSkinIsSlim = OfflineSkinResourcePack.isSlim(skinAt: customSkinURL)
             offlineSkinModel = .custom
-            appendLog("已导入自定义皮肤：\(url.lastPathComponent)")
+            appendLog("已导入自定义皮肤：\(url.lastPathComponent)（\(customSkinIsSlim ? "细臂" : "宽臂")）")
         } catch { errorMessage = error.localizedDescription }
     }
 

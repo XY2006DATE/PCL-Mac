@@ -134,6 +134,30 @@ public enum OfflineSkinResourcePack {
         return image
     }
 
+    /// Slim ("Alex") arms are three pixels wide, so every arm face ends two columns earlier than a
+    /// wide ("Steve") skin and the freed columns stay transparent. 64×32 skins predate slim arms.
+    public static func isSlim(skin: CGImage) -> Bool {
+        guard skin.width == 64, skin.height == 64,
+              let context = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 64 * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let bytes = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        context.draw(skin, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let gaps = [CGRect(x: 54, y: 20, width: 2, height: 12), CGRect(x: 46, y: 52, width: 2, height: 12),
+                    CGRect(x: 50, y: 16, width: 2, height: 4), CGRect(x: 42, y: 48, width: 2, height: 4)]
+        for gap in gaps {
+            for y in Int(gap.minY)..<Int(gap.maxY) {
+                for x in Int(gap.minX)..<Int(gap.maxX) where bytes[(y * 64 + x) * 4 + 3] != 0 { return false }
+            }
+        }
+        return true
+    }
+
+    public static func isSlim(skinAt url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url), let image = try? decodeSkin(data) else { return false }
+        return isSlim(skin: image)
+    }
+
     /// 1.6 and 1.7 only understand single-layer skins, so the second layer is dropped.
     private static func croppedSkin(_ image: CGImage) throws -> Data {
         guard let cropped = image.cropping(to: CGRect(x: 0, y: 0, width: image.width, height: 32)) else {

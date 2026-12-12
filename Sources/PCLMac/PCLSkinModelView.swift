@@ -12,16 +12,16 @@ enum PCLAnnouncement {
         let detail: String
     }
 
-    static let version = "v0.2.2"
-    static let title = "PCL Mac版 0.2.2"
-    static let date = "2026 年 11 月 7 日"
+    static let version = "v0.2.3"
+    static let title = "PCL Mac版 0.2.3"
+    static let date = "2026 年 12 月 13 日"
     static let summary = "这是 Plain Craft Launcher 的第三方 SwiftUI 重构，原作者为龙腾猫跃。"
     static let changes: [Change] = [
-        Change(title: "Java", detail: "优先使用已有的兼容 Java，缺少对应版本时可在启动器内下载安装并继续启动。支持 Azul Zulu 和 Amazon Corretto，安装前校验 SHA-256。"),
-        Change(title: "下载", detail: "安装总进度随实际下载更新，「最大线程数」和「速度限制」滑杆各显示五个参考值。"),
-        Change(title: "联机", detail: "自动联机可先建房和加入，无需先启动 Minecraft 或填写端口。PCL CE 可加入 PCL Mac 创建的大厅。"),
-        Change(title: "语言与地区", detail: "主要界面支持简体中文、English 和跟随系统，下载地区可独立选择。"),
-        Change(title: "界面", detail: "更新 PCL Mac 标志和鸣谢页，精简「更多」侧栏。")
+        Change(title: "皮肤预览", detail: "启动页可预览与旋转皮肤，支持拖入自定义 PNG，并自动识别宽臂或细臂模型。"),
+        Change(title: "下载回退", detail: "Mojang 元数据连接失败时尝试备用源，版本元数据仍会校验 SHA-1。"),
+        Change(title: "整合包导入", detail: "兼容部分整合包中的特殊空文件记录，保留文件大小与 CRC 校验。"),
+        Change(title: "错误提示", detail: "安装失败时显示具体阶段，便于定位问题。"),
+        Change(title: "皮肤显示", detail: "按皮肤文件原始像素读取头像，避免缩放影响裁切。")
     ]
     static let limitation = "Microsoft / Xbox 正版登录暂未实现。安装包要求 macOS 14 或更新版本。"
 }

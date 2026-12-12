@@ -186,8 +186,9 @@ struct PCLDownloadProgressCard: View {
 
     private var errorDetails: String? {
         guard let progress = store.installProgress,
-              progress.snapshot?.stages.contains(where: { $0.state == .failed }) == true else { return nil }
-        return progress.message
+              let failedStage = progress.snapshot?.stages.first(where: { $0.state == .failed }) else { return nil }
+        if failedStage.id == "failed" { return progress.message }
+        return "\(store.text(failedStage.title)) · \(progress.message)"
     }
 
     private func copyError(_ details: String) {

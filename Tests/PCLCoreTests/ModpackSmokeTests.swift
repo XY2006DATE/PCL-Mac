@@ -20,11 +20,6 @@ final class ModpackSmokeTests: XCTestCase {
         let id = environment["PCL_REAL_MODPACK_PROFILE"] ?? "SO-Modrinth-SMOKE"
         let fm = FileManager.default
         try fm.createDirectory(at: gameDirectory, withIntermediateDirectories: true)
-        if let seed = environment["PCL_REAL_MODPACK_SEED_DIR"] {
-            for directory in ["assets", "libraries", "versions/1.20.4"] {
-                try Self.seedCache(URL(fileURLWithPath: seed).appendingPathComponent(directory), to: gameDirectory.appendingPathComponent(directory))
-            }
-        }
         let network = URLSessionConfiguration.ephemeral
         if environment["PCL_REAL_MODPACK_DIRECT_NETWORK"] == "1" { network.connectionProxyDictionary = [:] }
         if environment["PCL_REAL_MODPACK_TLS12"] == "1" { network.tlsMaximumSupportedProtocolVersion = .TLSv12 }
@@ -33,6 +28,11 @@ final class ModpackSmokeTests: XCTestCase {
         let importer = ModpackImporter(session: session)
         let descriptor = try await importer.inspect(archive: archive)
         print("MODPACK_INSPECT name=\(descriptor.name) format=\(descriptor.format.rawValue) minecraft=\(descriptor.minecraftVersion) loader=\(descriptor.loaderKind?.rawValue ?? "none")-\(descriptor.loaderVersion ?? "none")")
+        if let seed = environment["PCL_REAL_MODPACK_SEED_DIR"] {
+            for directory in ["assets", "libraries", "versions/\(descriptor.minecraftVersion)"] {
+                try Self.seedCache(URL(fileURLWithPath: seed).appendingPathComponent(directory), to: gameDirectory.appendingPathComponent(directory))
+            }
+        }
         let runtime = try XCTUnwrap(JavaDiscovery.discover().first { $0.majorVersion == 17 && $0.architecture == InstallPlatform.architecture })
         let profile = try MinecraftVersionMetadata.safeFile(relativePath: "versions/\(id)", under: gameDirectory)
         let previouslyImported = fm.fileExists(atPath: profile.appendingPathComponent("\(id).json").path)
@@ -57,8 +57,15 @@ final class ModpackSmokeTests: XCTestCase {
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: zip.data(for: index)) as? [String: Any])
         let files = try XCTUnwrap(manifest["files"] as? [[String: Any]])
         let expectedClient = files.filter { ($0["env"] as? [String: String])?["client"] != "unsupported" }
+        var expectedMods = Set<String>()
+        func countMod(_ path: String) {
+            if path.hasPrefix("mods/"), path.dropFirst("mods/".count).contains("/") == false, path.hasSuffix(".jar") {
+                expectedMods.insert(ModpackZIPArchive.pathKey(path))
+            }
+        }
         for file in expectedClient {
             let path = try XCTUnwrap(file["path"] as? String)
+            countMod(path)
             let data = try Data(contentsOf: profile.appendingPathComponent(path), options: [.mappedIfSafe])
             let hashes = try XCTUnwrap(file["hashes"] as? [String: String])
             XCTAssertEqual(Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined(), hashes["sha1"])
@@ -66,6 +73,7 @@ final class ModpackSmokeTests: XCTestCase {
         }
         for entry in zip.entries where !entry.isDirectory && entry.path.hasPrefix("overrides/") {
             let path = String(entry.path.dropFirst("overrides/".count))
+            countMod(path)
             if previouslyImported {
                 // A previous render may legitimately save options or migrate mod config.
                 XCTAssertTrue(fm.fileExists(atPath: profile.appendingPathComponent(path).path), path)
@@ -74,18 +82,23 @@ final class ModpackSmokeTests: XCTestCase {
             }
         }
         let modCount = try fm.contentsOfDirectory(atPath: profile.appendingPathComponent("mods").path).filter { $0.hasSuffix(".jar") }.count
-        XCTAssertEqual(modCount, expectedClient.count)
+        XCTAssertEqual(modCount, expectedMods.count)
         let local = try XCTUnwrap(LocalVersionScanner.scan(gameDirectory: gameDirectory).first { $0.id == id })
         let settings = try VersionSettingsRepository.load(version: local)
         XCTAssertTrue(settings.isolateGameDirectory)
         let metadata = try MinecraftVersionMetadata.load(versionID: id, gameDirectory: gameDirectory)
         XCTAssertNil(metadata["inheritsFrom"])
         XCTAssertEqual(metadata["jar"] as? String, id)
-        XCTAssertEqual(metadata["pclLoaderKind"] as? String, "fabric")
+        XCTAssertEqual(metadata["pclLoaderKind"] as? String, descriptor.loaderKind?.rawValue)
+        XCTAssertEqual(metadata["pclLoaderVersion"] as? String, descriptor.loaderVersion)
         XCTAssertEqual(metadata["pclOriginalVersion"] as? String, descriptor.minecraftVersion)
         let configuration = LaunchConfiguration(gameDirectory: gameDirectory, versionID: id, playerName: "PCLModpackSmoke", javaExecutable: runtime.executable, memoryMB: 2048, runtimeGameDirectory: profile)
         let plan = try MinecraftLauncher.makeLaunchPlan(configuration: configuration)
-        XCTAssertTrue(plan.arguments.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"))
+        if descriptor.loaderKind == .fabric {
+            XCTAssertTrue(plan.arguments.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"))
+        } else if descriptor.loaderKind == .forge {
+            XCTAssertTrue(plan.arguments.contains("forgeclient"))
+        }
         XCTAssertFalse(plan.arguments.contains { $0.contains("${") })
         let gameIndex = try XCTUnwrap(plan.arguments.firstIndex(of: "--gameDir"))
         XCTAssertEqual(plan.arguments[gameIndex + 1], profile.path)
@@ -101,7 +114,7 @@ final class ModpackSmokeTests: XCTestCase {
         XCTAssertTrue(output.rendered, "Modpack never initialized texture atlases; see \(gameDirectory.path)/modpack-smoke.log")
         XCTAssertNil(output.exitStatus, "Modpack exited before texture atlas initialization")
         if output.rendered {
-            try Data("\(descriptor.name): \(modCount) verified mods, Fabric \(descriptor.loaderVersion ?? ""), Minecraft \(descriptor.minecraftVersion), texture atlases initialized.\n".utf8).write(to: gameDirectory.appendingPathComponent("modpack-rendering-ready"), options: .atomic)
+            try Data("\(descriptor.name): \(modCount) verified mods, \(descriptor.loaderKind?.displayName ?? "Vanilla") \(descriptor.loaderVersion ?? ""), Minecraft \(descriptor.minecraftVersion), texture atlases initialized.\n".utf8).write(to: gameDirectory.appendingPathComponent("modpack-rendering-ready"), options: .atomic)
             print("MODPACK_RENDERING_READY \(gameDirectory.path)")
             fflush(stdout)
         }

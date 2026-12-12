@@ -725,7 +725,7 @@ extension ModLoaderKind {
                           progress: @escaping @Sendable (InstallProgress) -> Void) async throws -> JavaRuntime {
         var required = MinecraftVersionMetadata.requiredJava(["id": minecraftVersion])
         if let metadataURL {
-            let data = try await MinecraftInstaller.fetchData(url: metadataURL)
+            let data = try await MinecraftInstaller.fetchVersionMetadata(url: metadataURL)
             guard let metadata = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
                 throw MinecraftInstallError.invalidMetadata("版本元数据格式错误")
             }

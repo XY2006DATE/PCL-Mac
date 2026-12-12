@@ -198,8 +198,14 @@ struct ModpackZIPArchive: Sendable {
         let compressed = try Self.readExactly(handle, count: entry.compressedSize)
         let output: Data
         if entry.method == 0 {
-            guard entry.compressedSize == entry.size else { throw ModpackImportError.invalidArchive("未压缩文件大小不一致") }
-            output = compressed
+            if entry.compressedSize == entry.size {
+                output = compressed
+            } else if entry.size == 0, compressed.elementsEqual([0x03, 0x00]) {
+                // Some pack exporters mark the raw DEFLATE stream for an empty file as stored.
+                output = Data()
+            } else {
+                throw ModpackImportError.invalidArchive("未压缩文件大小不一致：\(entry.path)")
+            }
         } else {
             var decoded = Data(count: max(1, entry.size))
             let written = decoded.withUnsafeMutableBytes { destination in

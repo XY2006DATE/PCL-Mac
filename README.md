@@ -6,7 +6,7 @@
 
 ## 下载安装
 
-在 [Releases](https://github.com/XY2006DATE/PCL-Mac/releases/latest) 下载最新版通用 DMG，将“PCL Mac版.app”拖入“应用程序”。也提供 ZIP 和 SHA-256 校验文件。安装包无需 Xcode，缺少合适的 Java 时可由启动器下载。签名与公证状态以对应 Release 说明为准。
+在[官网](https://xcloudy.cn/products/mac-pcl)或 [Releases](https://github.com/XY2006DATE/PCL-Mac/releases/latest) 下载最新版通用安装包。打开 DMG，或解压 ZIP，再将“PCL Mac版.app”拖入“应用程序”。同时提供 SHA-256 校验文件。安装包无需 Xcode，缺少合适的 Java 时可由启动器下载。签名与公证状态以对应 Release 说明为准。
 
 报告问题或提交修改前，请阅读 [贡献指南](CONTRIBUTING.md)。
 

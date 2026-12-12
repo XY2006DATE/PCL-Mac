@@ -65,6 +65,21 @@ final class ModpackImporterTests: XCTestCase {
         XCTAssertThrowsError(try mismatchZIP.data(for: XCTUnwrap(mismatchZIP.member("original"))))
     }
 
+    func testZIPAcceptsMislabeledEmptyDeflateAndRejectsOtherStoredSizeMismatches() throws {
+        let file = try archive([
+            PackMember("overrides/config/empty.txt", Data([0x03, 0x00]), checksum: 0, expandedSize: 0),
+            PackMember("overrides/config/bad.txt", Data([0x03, 0x01]), checksum: 0, expandedSize: 0),
+            PackMember("overrides/config/nonempty.txt", Data([0x03, 0x00]), checksum: 0, expandedSize: 1),
+            PackMember("overrides/config/crc.txt", Data([0x03, 0x00]), checksum: 1, expandedSize: 0)
+        ])
+        let zip = try ModpackZIPArchive(url: file)
+        XCTAssertEqual(try zip.data(for: XCTUnwrap(zip.member("overrides/config/empty.txt"))), Data())
+        for name in ["bad", "nonempty", "crc"] {
+            let entry = try XCTUnwrap(zip.member("overrides/config/\(name).txt"))
+            XCTAssertThrowsError(try zip.data(for: entry), name)
+        }
+    }
+
     func testDeflateFromSystemZIPIsDecodedAndVerified() throws {
         let root = try temporaryDirectory(), file = root.appendingPathComponent("deflated.txt")
         let content = Data(String(repeating: "Minecraft 整合包 fixture ", count: 500).utf8)
@@ -282,7 +297,13 @@ final class ModpackImporterTests: XCTestCase {
 
     func testModrinthImportCommitsIsolatedRenamedProfileAndOverridesInOrder() async throws {
         let root = try temporaryDirectory(); try seedVanilla(root)
-        let file = try archive([PackMember("modrinth.index.json", try modrinth()), PackMember("overrides/config/example.txt", Data("common".utf8)), PackMember("client-overrides/config/example.txt", Data("client wins".utf8)), PackMember("server-overrides/config/server-only.txt", Data("server".utf8))])
+        let file = try archive([
+            PackMember("modrinth.index.json", try modrinth()),
+            PackMember("overrides/config/example.txt", Data("common".utf8)),
+            PackMember("overrides/config/empty.txt", Data([0x03, 0x00]), checksum: 0, expandedSize: 0),
+            PackMember("client-overrides/config/example.txt", Data("client wins".utf8)),
+            PackMember("server-overrides/config/server-only.txt", Data("server".utf8))
+        ])
         let session = fixtureSession(); defer { session.invalidateAndCancel() }
         let id = "我的整合包 1.20.4"
         try await fixtureImporter(session: session).importPack(archive: file, gameDirectory: root, profileID: id, javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), progress: { _ in })
@@ -296,6 +317,7 @@ final class ModpackImporterTests: XCTestCase {
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(".pcl-import-"))
         XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("\(id).jar")), ModpackFixtureProtocol.clientData)
         XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("config/example.txt")), Data("client wins".utf8))
+        XCTAssertEqual(try Data(contentsOf: target.appendingPathComponent("config/empty.txt")), Data())
         XCTAssertFalse(FileManager.default.fileExists(atPath: target.appendingPathComponent("config/server-only.txt").path))
         let settings = try VersionSettingsRepository.load(version: InstalledVersion(id: id, type: "release", requiredJava: 17, directory: target))
         XCTAssertTrue(settings.isolateGameDirectory)
@@ -336,8 +358,10 @@ final class ModpackImporterTests: XCTestCase {
 
 private struct PackMember {
     let name: String, data: Data, attributes: UInt32, checksum: UInt32?
-    init(_ name: String, _ data: Data, attributes: UInt32 = UInt32(0o100644) << 16, checksum: UInt32? = nil) {
+    let expandedSize: UInt32?
+    init(_ name: String, _ data: Data, attributes: UInt32 = UInt32(0o100644) << 16, checksum: UInt32? = nil, expandedSize: UInt32? = nil) {
         self.name = name; self.data = data; self.attributes = attributes; self.checksum = checksum
+        self.expandedSize = expandedSize
     }
 }
 private func packZIP(_ members: [PackMember]) -> Data {
@@ -352,11 +376,12 @@ private func packZIP(_ members: [PackMember]) -> Data {
     var result = Data(), central = Data()
     for member in members {
         let name = Data(member.name.utf8), count = UInt32(member.data.count), offset = UInt32(result.count), checksum = member.checksum ?? crc(member.data)
+        let expandedSize = member.expandedSize ?? count
         result.pack32(0x04034b50); result.pack16(20); result.pack16(0x800); result.pack16(0); result.pack16(0); result.pack16(0)
-        result.pack32(checksum); result.pack32(count); result.pack32(count); result.pack16(UInt16(name.count)); result.pack16(0)
+        result.pack32(checksum); result.pack32(count); result.pack32(expandedSize); result.pack16(UInt16(name.count)); result.pack16(0)
         result.append(name); result.append(member.data)
         central.pack32(0x02014b50); central.pack16(0x0314); central.pack16(20); central.pack16(0x800); central.pack16(0); central.pack16(0); central.pack16(0)
-        central.pack32(checksum); central.pack32(count); central.pack32(count); central.pack16(UInt16(name.count)); central.pack16(0); central.pack16(0)
+        central.pack32(checksum); central.pack32(count); central.pack32(expandedSize); central.pack16(UInt16(name.count)); central.pack16(0); central.pack16(0)
         central.pack16(0); central.pack16(0); central.pack32(member.attributes); central.pack32(offset); central.append(name)
     }
     let offset = UInt32(result.count)

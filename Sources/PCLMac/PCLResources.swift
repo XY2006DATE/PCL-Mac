@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import ImageIO
 import PCLCore
 import SwiftUI
 
@@ -17,6 +18,12 @@ enum PCLResources {
         #else
         return nil
         #endif
+    }
+
+    /// Reads the file's own pixels, so skin regions map to texture coordinates exactly.
+    static func image(contentsOf url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     static func registerFont() {
@@ -61,7 +68,7 @@ struct PCLOfflineSkin: View {
     }
 
     private static func load(contentsOf url: URL) -> (face: CGImage?, hat: CGImage?) {
-        guard let image = NSImage(contentsOf: url), let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return (nil, nil) }
+        guard let cg = PCLResources.image(contentsOf: url) else { return (nil, nil) }
         let scale = CGFloat(cg.width) / 64
         return (cg.cropping(to: CGRect(x: 8 * scale, y: 8 * scale, width: 8 * scale, height: 8 * scale)),
                 cg.cropping(to: CGRect(x: 40 * scale, y: 8 * scale, width: 8 * scale, height: 8 * scale)))

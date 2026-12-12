@@ -62,6 +62,25 @@ final class InstallerTests: XCTestCase {
         XCTAssertEqual(manifest.versions.first?.releaseTime, "2023-12-07T12:00:00+00:00")
     }
 
+    func testMojangTLSFailureUsesAlternateMetadataAndVerifiesItsHash() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MojangMetadataFallbackProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+
+        let manifest = try await MinecraftInstaller(session: session).fetchManifest()
+        let version = try XCTUnwrap(manifest.versions.first)
+        let metadata = try await MinecraftInstaller.fetchVersionMetadata(url: version.url, expectedSHA1: version.sha1, session: session)
+        XCTAssertEqual(metadata, MojangMetadataFallbackProtocol.metadata)
+        let tamperedHash = String(repeating: "0", count: 40)
+        do {
+            _ = try await MinecraftInstaller.fetchVersionMetadata(url: version.url, expectedSHA1: tamperedHash, session: session)
+            XCTFail("A successful mirror response must still match the expected hash")
+        } catch MinecraftInstallError.integrity(let file) {
+            XCTAssertEqual(file, "1.20.1.json")
+        }
+    }
+
     func testInvalidArtifactMetadataRejectedBeforeDownload() throws {
         let target = try temporaryDirectory().appendingPathComponent("unsafe.jar")
         let validHash = String(repeating: "a", count: 40)
@@ -177,6 +196,28 @@ final class InstallerTests: XCTestCase {
         } catch MinecraftInstallError.invalidMetadata { }
         XCTAssertEqual(try Data(contentsOf: file), old)
     }
+}
+
+private final class MojangMetadataFallbackProtocol: URLProtocol {
+    static let metadata = Data(#"{"id":"1.20.1"}"#.utf8)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        guard let url = request.url else { return }
+        guard url.host == "bmclapi2.bangbang93.com" else {
+            client?.urlProtocol(self, didFailWithError: URLError(.secureConnectionFailed))
+            return
+        }
+        let digest = MinecraftInstaller.hash(Self.metadata)
+        let body = url.path.hasSuffix("version_manifest_v2.json")
+            ? Data(#"{"latest":{"release":"1.20.1","snapshot":"test"},"versions":[{"id":"1.20.1","type":"release","url":"https://piston-meta.mojang.com/v1/packages/\#(digest)/1.20.1.json","sha1":"\#(digest)"}]}"#.utf8)
+            : Self.metadata
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() { }
 }
 
 private final class InstallerFixtureProtocol: URLProtocol {

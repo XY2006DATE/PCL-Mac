@@ -41,6 +41,7 @@ public struct InstallProgress: Sendable {
 public enum MinecraftInstallError: LocalizedError {
     case invalidMetadata(String)
     case http(Int, String)
+    case downloadSources(String, [String], String)
     case integrity(String)
     case unsafePath(String)
     case alreadyInstalling
@@ -49,6 +50,8 @@ public enum MinecraftInstallError: LocalizedError {
         switch self {
         case .invalidMetadata(let reason): return "版本信息无效：\(reason)"
         case .http(let code, let file): return "下载失败（HTTP \(code)）：\(file)"
+        case .downloadSources(let file, let hosts, let reason):
+            return "无法下载 \(file)（已尝试 \(hosts.joined(separator: "、"))）：\(reason)"
         case .integrity(let file): return "文件校验失败，请重试：\(file)"
         case .unsafePath(let path): return "拒绝不安全的文件路径：\(path)"
         case .alreadyInstalling: return "已有版本正在安装，请等待完成。"
@@ -79,6 +82,7 @@ public actor MinecraftInstaller {
     private var isInstalling = false
     public static let officialManifestURL = URL(string: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json")!
     static let officialManifestFallbackURL = URL(string: "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json")!
+    static let mirrorManifestURL = URL(string: "https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json")!
 
     public init(session: URLSession = .shared, manifestURL: URL = MinecraftInstaller.officialManifestURL,
                 maxConcurrentDownloads: Int? = nil) {
@@ -87,21 +91,10 @@ public actor MinecraftInstaller {
     }
 
     public func fetchManifest() async throws -> VersionManifest {
-        do {
-            let data = try await Self.fetchData(url: manifestURL, session: session)
-            return try JSONDecoder().decode(VersionManifest.self, from: data)
-        } catch {
-            try Task.checkCancellation()
-            guard manifestURL == Self.officialManifestURL else { throw error }
-            if let failure = error as? URLError {
-                guard [.secureConnectionFailed, .networkConnectionLost, .timedOut,
-                       .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed].contains(failure.code) else { throw error }
-            }
-            // Both addresses are Mojang endpoints for the same official manifest.
-            // Keep caller-provided sources isolated instead of silently replacing them.
-            let data = try await Self.fetchData(url: Self.officialManifestFallbackURL, session: session)
-            return try JSONDecoder().decode(VersionManifest.self, from: data)
-        }
+        let sources = manifestURL == Self.officialManifestURL
+            ? [manifestURL, Self.officialManifestFallbackURL, Self.mirrorManifestURL] : [manifestURL]
+        let data = try await Self.fetchFromSources(sources, session: session)
+        return try JSONDecoder().decode(VersionManifest.self, from: data)
     }
 
     public func install(version: RemoteVersion, gameDirectory: URL, profileID: String? = nil,
@@ -120,10 +113,7 @@ public actor MinecraftInstaller {
         var currentStage = "vanillaJson"
         do {
             progress(InstallProgress(message: "获取 \(version.id) 的版本信息", completed: 0, total: 1))
-            let metadataData = try await Self.fetchData(url: version.url, session: session)
-            if let expected = version.sha1, Self.hash(metadataData) != expected.lowercased() {
-                throw MinecraftInstallError.integrity("\(version.id).json")
-            }
+            let metadataData = try await Self.fetchVersionMetadata(url: version.url, expectedSHA1: version.sha1, session: session)
             guard let metadata = try JSONSerialization.jsonObject(with: metadataData) as? [String: Any],
                   metadata["id"] as? String == version.id,
                   let mainClass = metadata["mainClass"] as? String, !mainClass.isEmpty,
@@ -348,6 +338,50 @@ public actor MinecraftInstaller {
         }
         let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
         return digest == sha1.lowercased()
+    }
+
+    public static func fetchVersionMetadata(url: URL, expectedSHA1: String? = nil, session: URLSession = .shared) async throws -> Data {
+        let officialHosts = ["piston-meta.mojang.com", "launchermeta.mojang.com"]
+        var candidates = [url]
+        var expected = expectedSHA1?.lowercased()
+        if let host = url.host?.lowercased(), officialHosts.contains(host),
+           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           parts.scheme == "https", parts.user == nil, parts.password == nil, parts.port == nil,
+           parts.query == nil, parts.fragment == nil,
+           parts.percentEncodedPath.range(of: #"^/(v1/)?packages/[a-fA-F0-9]{40}/[^/]+\.json$"#, options: .regularExpression) != nil {
+            expected = expected ?? parts.path.split(separator: "/").dropLast().last.map { $0.lowercased() }
+            for fallback in officialHosts.filter({ $0 != host }) + ["bmclapi2.bangbang93.com"] {
+                parts.host = fallback
+                if let alternate = parts.url { candidates.append(alternate) }
+            }
+        }
+        let data = try await fetchFromSources(candidates, session: session)
+        if let expected, hash(data) != expected { throw MinecraftInstallError.integrity(url.lastPathComponent) }
+        return data
+    }
+
+    private static func fetchFromSources(_ candidates: [URL], session: URLSession) async throws -> Data {
+        for (index, candidate) in candidates.enumerated() {
+            do {
+                return try await fetchData(url: candidate, session: session)
+            } catch {
+                try Task.checkCancellation()
+                guard candidates.count > 1 else { throw error }
+                switch error {
+                case let failure as URLError where [.secureConnectionFailed, .networkConnectionLost, .timedOut,
+                    .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed, .notConnectedToInternet].contains(failure.code):
+                    break
+                case MinecraftInstallError.http(let code, _) where code == 404 || code == 429 || (500..<600).contains(code):
+                    break
+                default:
+                    throw error
+                }
+                if index == candidates.count - 1 {
+                    throw MinecraftInstallError.downloadSources(candidate.lastPathComponent, candidates.compactMap(\.host), error.localizedDescription)
+                }
+            }
+        }
+        throw URLError(.unknown)
     }
 
     public static func fetchData(url: URL, session: URLSession = .shared) async throws -> Data {

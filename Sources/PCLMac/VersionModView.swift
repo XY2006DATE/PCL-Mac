@@ -28,11 +28,12 @@ struct VersionModView: View {
 private struct VersionModContent: View {
     @EnvironmentObject private var store: LauncherStore
     @ObservedObject var state: VersionModState
-    private var blocked: Bool { store.isBusy || store.isGameRunning || state.loading }
+    private var blocked: Bool { store.isBusy || store.isGameRunning || state.loading || store.scanning }
 
     var body: some View {
         VStack(spacing: 15) {
             if let error = state.error { PCLHint(text: error, warning: true) }
+            VersionModUpdateCard(state: state)
             if state.loading {
                 HStack { ProgressView().controlSize(.small); Text("正在加载 Mod 列表") }
                     .font(.custom("PCL English", size: 13)).frame(maxWidth: .infinity).padding(20).pclCardBox()
@@ -48,15 +49,19 @@ private struct VersionModContent: View {
                             filterButton(.enabled, count: state.entries.filter(\.enabled).count)
                             filterButton(.disabled, count: state.entries.filter { !$0.enabled }.count)
                         }
+                        if !state.updates.isEmpty { filterButton(.updates, count: state.updates.count) }
                         Spacer()
                         Button { store.refreshVersionMods() } label: { PCLIcon("Refresh").frame(width: 14, height: 14) }
                             .buttonStyle(.plain).foregroundStyle(Color.pclBlue).help("刷新 Mod 列表").accessibilityLabel("刷新 Mod 列表")
+                            .disabled(blocked)
                     }.frame(height: 28).padding(.bottom, 7)
                     if state.visible.isEmpty {
                         Text("没有找到符合条件的 Mod").foregroundStyle(.secondary).padding(.vertical, 15)
                     } else {
                         LazyVStack(spacing: 0) {
-                            ForEach(state.visible) { file in VersionLocalModRow(file: file, selected: state.selected.contains(file.id)).environmentObject(store) }
+                            ForEach(state.visible) { file in
+                                VersionLocalModRow(file: file, selected: state.selected.contains(file.id), update: state.updates[file.id])
+                            }
                         }
                     }
                 }.padding(.horizontal, 18).padding(.top, 13).padding(.bottom, 22).pclCardBox()
@@ -95,7 +100,7 @@ private struct VersionModContent: View {
 
     private func filterButton(_ filter: VersionModState.Filter, count: Int) -> some View {
         Button { state.filter = filter } label: {
-            Text("\(filter.rawValue) (\(count))").font(.custom("PCL English", size: 13))
+            Text("\(store.text(filter.rawValue)) (\(count))").font(.custom("PCL English", size: 13))
                 .foregroundStyle(state.filter == filter ? Color.pclBlue : ClassicTheme.text)
                 .padding(.bottom, 5).overlay(alignment: .bottom) { if state.filter == filter { Rectangle().fill(Color.pclBlue).frame(height: 2) } }
         }.buttonStyle(.plain)
@@ -118,6 +123,7 @@ private struct VersionLocalModRow: View {
     @EnvironmentObject private var store: LauncherStore
     let file: LocalModFile
     let selected: Bool
+    let update: ModUpdate?
     @State private var hovering = false
 
     var body: some View {
@@ -156,6 +162,18 @@ private struct VersionLocalModRow: View {
                 .accessibilityAction(named: Text("详情")) { store.showVersionModDetails(file) }
                 .accessibilityAction(named: Text(file.enabled ? "禁用" : "启用")) { store.setVersionModsEnabled(!file.enabled, files: [file]) }
                 .accessibilityAction(named: Text("删除")) { store.deleteVersionMods([file]) }
+            if let update {
+                Button { store.installVersionModUpdates(only: file) } label: {
+                    HStack(spacing: 5) {
+                        PCLIcon("Update").frame(width: 13, height: 13)
+                        Text(verbatim: update.latestVersion).lineLimit(1).truncationMode(.middle)
+                    }.frame(maxWidth: 138)
+                }
+                .buttonStyle(PCLActionStyle(highlight: true))
+                .help("\(update.currentVersion) → \(update.latestVersion) · \(ByteCountFormatter.string(fromByteCount: update.byteCount, countStyle: .file))")
+                .accessibilityLabel(Text("更新 Mod") + Text(verbatim: " \(file.name) → \(update.latestVersion)"))
+                .disabled(store.isBusy || store.isGameRunning || store.scanning)
+            }
             if hovering {
                 HStack(spacing: 0) {
                     action("Info", "详情") { store.showVersionModDetails(file) }
@@ -175,5 +193,96 @@ private struct VersionLocalModRow: View {
     private func action(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) { PCLIcon(symbol).frame(width: 15, height: 15).foregroundStyle(Color.pclBlue.opacity(0.75)).frame(width: 25, height: 25).contentShape(Rectangle()) }
             .buttonStyle(.plain).help(title).accessibilityLabel(title)
+    }
+}
+
+private struct VersionModUpdateCard: View {
+    @EnvironmentObject private var store: LauncherStore
+    @ObservedObject var state: VersionModState
+    private var isolated: Bool { store.versionSettingsDraft.isolateGameDirectory }
+    private var blocked: Bool { store.isBusy || store.isGameRunning || state.loading || store.scanning || store.profileSaveError != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                PCLIcon("Update").frame(width: 15, height: 15).foregroundStyle(Color.pclBlue)
+                Text("Mod 更新").font(.custom("PCL English", size: 14).weight(.semibold))
+                if let loader = store.versionSettingsTarget?.modLoader {
+                    Text(verbatim: "Modrinth · \(loader.minecraftVersion) · \(loader.kind.displayName)")
+                        .foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if state.hasBackups {
+                    Button("打开备份") { store.revealVersionModBackups() }.buttonStyle(.link)
+                }
+            }
+            if let _ = store.versionSettingsTarget?.modLoader {
+                if state.isUpdating {
+                    VersionModUpdateProgress(state: state)
+                } else {
+                    HStack(spacing: 10) {
+                        Toggle("启动游戏前自动更新", isOn: Binding(
+                            get: { isolated && store.versionSettingsDraft.automaticallyUpdateMods },
+                            set: { store.versionSettingsDraft.automaticallyUpdateMods = $0 }
+                        ))
+                        .toggleStyle(.checkbox).disabled(blocked || !isolated)
+                        Spacer(minLength: 0)
+                        Button("检查更新") { store.checkVersionModUpdates() }
+                            .buttonStyle(PCLActionStyle(highlight: state.updates.isEmpty))
+                            .disabled(blocked || state.entries.isEmpty)
+                        if !state.updates.isEmpty {
+                            Button("全部更新") { store.installVersionModUpdates() }
+                                .buttonStyle(PCLActionStyle(highlight: true)).disabled(blocked)
+                        }
+                    }
+                    if let report = state.updateReport {
+                        HStack(spacing: 10) {
+                            Text("已识别 \(report.matchedCount) / \(report.scannedCount)")
+                            if state.installedCount > 0 { Text("已更新 \(state.installedCount)") }
+                            if report.dependencyBlockedCount > 0 {
+                                Text("依赖限制 \(report.dependencyBlockedCount)").foregroundStyle(.orange)
+                            }
+                            if !state.updates.isEmpty {
+                                Text("可更新 \(state.updates.count)").foregroundStyle(Color.pclBlue)
+                            } else if state.installedCount == 0 && report.matchedCount > 0 {
+                                Text("暂无兼容更新")
+                            }
+                        }.font(.custom("PCL English", size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("按文件哈希匹配兼容的正式版。替换前将旧文件备份至 PCL/mod-backups。")
+                    if !isolated {
+                        Text("手动更新会影响共用此目录的实例。开启版本隔离后可使用自动更新。")
+                            .foregroundStyle(.orange)
+                    }
+                }.font(.custom("PCL English", size: 12)).foregroundStyle(.secondary).lineSpacing(3)
+            } else {
+                Text("未识别到受支持的 Mod 加载器，无法匹配更新。").foregroundStyle(.secondary)
+            }
+        }
+        .font(.custom("PCL English", size: 13)).padding(16).pclCardBox()
+    }
+}
+
+struct VersionModUpdateProgress: View {
+    @EnvironmentObject private var store: LauncherStore
+    @ObservedObject var state: VersionModState
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Text(LocalizedStringKey(state.updateFile.isEmpty ? "正在检查 Mod 更新" : "正在更新 Mod"))
+                Spacer(minLength: 0)
+                Text(state.updateFraction, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+            }.foregroundStyle(Color.pclBlue)
+            ProgressView(value: state.updateFraction).progressViewStyle(.linear)
+            if !state.updateFile.isEmpty {
+                Text(verbatim: state.updateFile).font(.custom("PCL English", size: 12))
+                    .foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
+            }
+            Button(LocalizedStringKey(state.cancelling ? "正在取消…" : "取消更新")) { store.cancelVersionModUpdates() }
+                .buttonStyle(PCLActionStyle()).disabled(state.cancelling)
+        }.font(.custom("PCL English", size: 13))
     }
 }

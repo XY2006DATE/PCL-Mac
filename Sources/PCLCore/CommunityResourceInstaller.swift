@@ -271,7 +271,7 @@ public actor CommunityResourceInstaller {
         let destination: URL
         let reused: Bool
     }
-    private struct ResourceIndexEntry: Codable { let versionID: String; let relativePath: String }
+    struct ResourceIndexEntry: Codable { let versionID: String; let relativePath: String }
 
     private static func compatible(_ version: CommunityVersion, kind: CommunityResourceKind, minecraft: String, loader: ModLoaderKind?) -> Bool {
         if !version.gameVersions.isEmpty && !version.gameVersions.contains(minecraft) { return false }
@@ -321,14 +321,15 @@ public actor CommunityResourceInstaller {
         try ModpackImporter.cloneOrCopy(source, to: temporary)
         try MinecraftInstaller.commit(temporary, to: destination)
     }
-    private static func fetch(_ file: CommunityResourceFile, to destination: URL, session: URLSession) async throws {
+    static func fetch(_ file: CommunityResourceFile, to destination: URL, session: URLSession,
+                      progress: (@Sendable (Int64, Int64) -> Void)? = nil) async throws {
         var last: Error = CommunityInstallError.invalidFile(file.filename)
         for url in file.urls {
             do {
                 try Task.checkCancellation()
                 var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 90)
                 request.setValue(CurseForgeResolver.userAgent, forHTTPHeaderField: "User-Agent")
-                let (temporary, response) = try await PCLHTTPS.download(for: request, session: session)
+                let (temporary, response) = try await PCLHTTPS.download(for: request, session: session, progress: progress)
                 defer { try? FileManager.default.removeItem(at: temporary) }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), response.url?.scheme == "https",
                       try matches(temporary, file: file) else { throw CommunityInstallError.invalidFile(file.filename) }
@@ -349,7 +350,7 @@ public actor CommunityResourceInstaller {
         guard try result.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { throw CommunityInstallError.unsafePath(value.path) }
         return result
     }
-    private static func descendant(_ relative: String, under root: URL) throws -> URL {
+    static func descendant(_ relative: String, under root: URL) throws -> URL {
         let valid = try ModpackZIPArchive.validatedPath(relative)
         var path = root
         for component in valid.split(separator: "/") {
@@ -379,7 +380,7 @@ public actor CommunityResourceInstaller {
         }
         return root
     }
-    private static func readIndex(_ file: URL) throws -> [String: ResourceIndexEntry] {
+    static func readIndex(_ file: URL) throws -> [String: ResourceIndexEntry] {
         guard FileManager.default.fileExists(atPath: file.path) else { return [:] }
         return try JSONDecoder().decode([String: ResourceIndexEntry].self, from: Data(contentsOf: file))
     }

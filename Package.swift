@@ -11,7 +11,8 @@ let package = Package(
     targets: [
         .target(name: "PCLCore"),
         .executableTarget(name: "PCLMac", dependencies: ["PCLCore"]),
-        .testTarget(name: "PCLCoreTests", dependencies: ["PCLCore"])
+        .testTarget(name: "PCLCoreTests", dependencies: ["PCLCore"]),
+        .testTarget(name: "PCLMacTests", dependencies: ["PCLMac", "PCLCore"])
     ],
     swiftLanguageVersions: [.v5]
 )

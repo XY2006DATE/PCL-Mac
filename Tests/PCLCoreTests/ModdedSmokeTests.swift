@@ -13,6 +13,7 @@ final class ModdedSmokeTests: XCTestCase {
         let root = URL(fileURLWithPath: path, isDirectory: true)
         let ids = (environment["PCL_MODDED_SMOKE_VERSIONS"] ?? "Forge-SMOKE,NeoForge-SMOKE").split(separator: ",").map(String.init)
         let runtimes = JavaDiscovery.discover()
+        let gameSession = try await SmokeLaunchAuthentication.signIn()
         for id in ids {
             try MinecraftVersionMetadata.validateVersionID(id)
             let metadata = try MinecraftVersionMetadata.resolve(versionID: id, gameDirectory: root)
@@ -20,7 +21,8 @@ final class ModdedSmokeTests: XCTestCase {
             let java = try XCTUnwrap(runtimes.first { $0.majorVersion == major && $0.architecture == InstallPlatform.architecture })
             let log = try MinecraftVersionMetadata.safeFile(relativePath: "PCL/smoke-launch-\(id).log", under: root)
             let runtime = try MinecraftVersionMetadata.safeFile(relativePath: "versions/\(id)", under: root)
-            let configuration = LaunchConfiguration(gameDirectory: root, versionID: id, playerName: "PCLSmoke", javaExecutable: java.executable, memoryMB: 2048, runtimeGameDirectory: runtime)
+            let configuration = LaunchConfiguration(gameDirectory: root, versionID: id, playerName: "", javaExecutable: java.executable, memoryMB: 2048,
+                                                    runtimeGameDirectory: runtime, onlineSession: gameSession)
             let plan = try MinecraftLauncher.makeLaunchPlan(configuration: configuration)
             XCTAssertFalse(plan.arguments.contains { $0.contains("${") }, "All inherited loader arguments must be resolved")
             XCTAssertTrue(plan.arguments.contains("-XstartOnFirstThread"))

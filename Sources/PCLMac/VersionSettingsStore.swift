@@ -205,6 +205,7 @@ import PCLCore
         profile.javaPath = defaults.javaPath
         profile.extraJVMArguments = defaults.extraJVMArguments
         profile.isolateGameDirectory = defaults.isolateGameDirectory
+        profile.automaticallyUpdateMods = defaults.automaticallyUpdateMods
         profile.width = defaults.width
         profile.height = defaults.height
         profile.memoryMode = defaults.memoryMode
@@ -231,7 +232,15 @@ import PCLCore
         versionSettingsTab = .settings
     }
 
-    func launchConfiguration(for version: InstalledVersion, java suppliedJava: JavaRuntime? = nil) throws -> LaunchConfiguration {
+    func launchConfiguration(for version: InstalledVersion) throws -> LaunchConfiguration {
+        let player: String
+        switch loginMode {
+        case .microsoft:
+            guard let profile = microsoftAccount.profileName else { throw MicrosoftAuthenticationError.reauthenticationRequired }
+            player = profile
+        case .offline:
+            player = try OfflineLogin.validateName(offlineName, versionID: remoteVersionID(for: version))
+        }
         if page == .versionSettings && versionSettingsTargetID == version.id {
             if let error = versionWindowInputError { throw settingsError(error) }
             saveVersionSettings()
@@ -241,19 +250,21 @@ import PCLCore
         try globalSettings.validate()
         try profile.validate()
         let java = try VersionJavaSelection(version: version, profile: profile, globalJavaPath: preferences.javaPath,
-                                            runtimes: javaRuntimes).resolve(fallback: suppliedJava)
-        let player = try OfflineLogin.validateName(preferences.playerName, versionID: remoteVersionID(for: version))
+                                            runtimes: javaRuntimes).resolve()
         let independentWindow = profile.windowConfigurationMode == "custom"
+        let skin: OfflineSkinModel = loginMode == .offline ? effectiveOfflineModel : .automatic
         return LaunchConfiguration(gameDirectory: gameDirectory, versionID: version.id, playerName: player,
             javaExecutable: java.executable, memoryMB: effectiveVersionMemoryMB(for: version, profile: profile),
             width: independentWindow ? profile.width : globalSettings.width, height: independentWindow ? profile.height : globalSettings.height,
             extraJVMArguments: profile.jvmConfigurationMode == "global" ? preferences.extraJVMArguments : profile.extraJVMArguments,
-            offlineSkinModel: offlineSkinModel, runtimeGameDirectory: profile.isolateGameDirectory ? version.directory : nil,
+            offlineSkinModel: skin,
+            runtimeGameDirectory: profile.isolateGameDirectory ? version.directory : nil,
             extraGameArguments: (profile.extraGameArguments.isEmpty ? globalSettings.gameArguments : profile.extraGameArguments) +
                 (!independentWindow && globalSettings.fullscreen ? " --fullscreen" : ""),
             serverAddress: profile.serverAddress, customInfo: profile.customInfo.isEmpty ? globalSettings.customInfo : profile.customInfo,
-            garbageCollector: profile.garbageCollector == "global" ? globalSettings.garbageCollector : profile.garbageCollector, javaMajorVersion: java.majorVersion,
-            customSkinURL: hasCustomSkin ? customSkinURL : nil, customSkinIsSlim: customSkinIsSlim)
+            garbageCollector: profile.garbageCollector == "global" ? globalSettings.garbageCollector : profile.garbageCollector,
+            javaMajorVersion: java.majorVersion, customSkinURL: skin == .custom ? customSkinURL : nil,
+            customSkinIsSlim: skin == .custom && customSkinIsSlim, loginMode: loginMode)
     }
 
     func chooseVersionJava() {
@@ -329,17 +340,17 @@ import PCLCore
 
     func exportVersionLaunchScript() {
         guard let version = versionSettingsTarget, !isBusy, !isGameRunning else { return }
-        let config: LaunchConfiguration
-        do { config = try launchConfiguration(for: version) } catch { report(error); return }
+        let request: VersionLaunchRequest
+        do { request = try VersionLaunchRequest(versionID: version.id, gameDirectory: gameDirectory) }
+        catch { report(error); return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(version.id).command"
-        panel.message = "导出可在 macOS 终端执行的离线启动脚本"
+        panel.message = text("脚本会打开 PCL Mac，并使用启动页当前选择的登录方式。")
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    let plan = try MinecraftLauncher.makeLaunchPlan(configuration: config)
-                    try VersionManager.exportLaunchScript(plan: plan, to: destination)
+                    try VersionManager.exportLaunchScript(request: request, to: destination)
                 }.value
                 appendLog("启动脚本已导出：\(destination.path)")
             } catch { report(error) }

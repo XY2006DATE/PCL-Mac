@@ -72,46 +72,49 @@ import SwiftUI
         failure = nil
     }
 
-    func create(playerName: String = "PCL Mac 玩家") {
+    func create(session: MinecraftGameSession) {
         let text = portText.trimmingCharacters(in: .whitespacesAndNewlines)
         if roomProtocol == .automatic, text.isEmpty {
-            beginScaffolding(invite: .create(), port: 0, playerName: playerName)
+            beginScaffolding(invite: .create(), port: 0, identity: session)
             return
         }
         guard let port = UInt16(text), port > 1024 else {
             failure = "请填写要共享的本机端口，范围为 1025–65535。"; return
         }
-        if roomProtocol == .automatic { beginScaffolding(invite: .create(), port: port, playerName: playerName); return }
+        if roomProtocol == .automatic { beginScaffolding(invite: .create(), port: port, identity: session); return }
         if roomProtocol == .original && customPeers.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             failure = "原版 PCL 兼容模式需要共同的自定义节点。无需填写节点的联机请选择默认自动模式。"; return
         }
-        do { begin(invite: try PCLInvite.create(port: port), role: .host) } catch { failure = error.localizedDescription }
+        do { begin(invite: try PCLInvite.create(port: port), role: .host, authorizationExpiresAt: session.expiresAt) }
+        catch { failure = error.localizedDescription }
     }
-    func join(playerName: String = "PCL Mac 玩家") {
+    func join(session: MinecraftGameSession) {
         guard !isActive else { return }
         do {
             if inviteText.uppercased().contains("U/") {
                 let invite = try ScaffoldingInvite(inviteText)
-                beginScaffolding(invite: invite, port: nil, playerName: playerName)
+                beginScaffolding(invite: invite, port: nil, identity: session)
             } else if inviteText.contains(PCLRoomLink.prefix) {
                 let link = try PCLRoomLink(inviteText)
-                begin(invite: link.invite, role: .guest, advertisedPeers: link.peers)
+                begin(invite: link.invite, role: .guest, authorizationExpiresAt: session.expiresAt, advertisedPeers: link.peers)
             } else {
                 let invite = try PCLInvite(inviteText); try invite.requireCustomNode()
                 guard !customPeers.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     failure = "这是原版 PCL 自定义节点邀请码，需要双方使用同一节点。无需填写节点的跨启动器联机，请让房主创建 U/ 自动大厅。"; return
                 }
-                begin(invite: invite, role: .guest)
+                begin(invite: invite, role: .guest, authorizationExpiresAt: session.expiresAt)
             }
         } catch { failure = error.localizedDescription }
     }
-    private func beginScaffolding(invite: ScaffoldingInvite, port: UInt16?, playerName: String) {
+    private func beginScaffolding(invite: ScaffoldingInvite, port: UInt16?, identity: MinecraftGameSession) {
         guard !isActive else { return }
         let custom = customPeers.trimmingCharacters(in: .whitespacesAndNewlines)
         let configured: [String]?
         do { configured = custom.isEmpty ? nil : try PCLLinkPeers.parse(custom) } catch { failure = error.localizedDescription; return }
         let id = UUID(); operation = id; failure = nil; snapshot = nil; logs = []; logBuffer = LinkLogBuffer(); phase = .preparing; message = "自动准备联机环境"
         let latency = latencyFirst
+        let playerName = identity.playerName
+        let authorizationExpiresAt = identity.expiresAt
         task = Task { [self] in
             do {
                 await cleanup?.value; try Task.checkCancellation()
@@ -120,7 +123,10 @@ import SwiftUI
                 let binaries = try await runtime.prepare { [weak self] progress in
                     Task { @MainActor in guard let self, self.operation == id else { return }; self.message = progress }
                 }
-                try Task.checkCancellation(); guard operation == id else { return }; phase = .connecting
+                try Task.checkCancellation()
+                guard operation == id else { return }
+                guard authorizationExpiresAt > .now else { throw MicrosoftAuthenticationError.reauthenticationRequired }
+                phase = .connecting
                 try await scaffolding.open(invite: invite, gamePort: port, peers: peers, latencyFirst: latency, playerName: playerName, machineID: machineID, binaries: binaries) { [weak self] event in
                     Task { @MainActor in guard let self, self.operation == id else { return }; self.receive(event) }
                 }
@@ -129,7 +135,8 @@ import SwiftUI
             if operation == id { task = nil }
         }
     }
-    private func begin(invite: PCLInvite, role: PCLLinkConfiguration.Role, advertisedPeers: [String]? = nil) {
+    private func begin(invite: PCLInvite, role: PCLLinkConfiguration.Role, authorizationExpiresAt: Date,
+                       advertisedPeers: [String]? = nil) {
         guard !isActive else { return }
         let custom = customPeers.trimmingCharacters(in: .whitespacesAndNewlines)
         let automatic = advertisedPeers != nil || custom.isEmpty || (role == .host && roomProtocol == .direct)
@@ -153,6 +160,7 @@ import SwiftUI
                 }
                 try Task.checkCancellation()
                 guard operation == id else { return }
+                guard authorizationExpiresAt > .now else { throw MicrosoftAuthenticationError.reauthenticationRequired }
                 phase = .connecting
                 try await session.open(invite: invite, role: role, peers: peers, latencyFirst: latency, binaries: binaries, automatic: automatic) { [weak self] event in
                     Task { @MainActor in guard let self, self.operation == id else { return }; self.receive(event) }
@@ -298,7 +306,7 @@ struct MultiplayerView: View {
                         ForEach(Array(room.peers.enumerated()), id: \.offset) { _, peer in
                             HStack {
                                 PCLIcon("Online").frame(width: 17, height: 17)
-                                Text(peer.isHost ? "房主" : (peer.isLocal ? store.preferences.playerName : (UUID(uuidString: peer.hostname) != nil ? "玩家" : (peer.hostname.hasPrefix("PublicServer") ? "公共节点 · " + peer.hostname : peer.hostname)))).lineLimit(1)
+                                Text(peer.isHost ? "房主" : (peer.isLocal ? (store.microsoftAccount.profileName ?? "玩家") : (UUID(uuidString: peer.hostname) != nil ? "玩家" : (peer.hostname.hasPrefix("PublicServer") ? "公共节点 · " + peer.hostname : peer.hostname)))).lineLimit(1)
                                 Spacer(); Text(peer.connection)
                                 Text(peer.latencyMS.map { String(format: "%.1f ms", $0) } ?? "—").frame(width: 85, alignment: .trailing)
                             }.font(.custom("PCL English", size: 12))
@@ -307,6 +315,18 @@ struct MultiplayerView: View {
                 }
                 if !room.playerNames.isEmpty {
                     PCLCard(title: "大厅成员") { Text(room.playerNames.joined(separator: "、")).font(.custom("PCL English", size: 13)) }
+                }
+            } else if store.loginMode == .offline && model.section != .options {
+                PCLCard(title: "正版登录") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("创建或加入联机房间前，请在启动页切换到正版登录。")
+                        Button("切换到正版登录") {
+                            store.selectLoginMode(.microsoft)
+                            store.page = .launch
+                        }
+                        .buttonStyle(PCLActionStyle(highlight: true))
+                        .disabled(!store.canSwitchLoginMode)
+                    }
                 }
             } else {
                 switch model.section {
@@ -341,7 +361,8 @@ struct MultiplayerView: View {
                 HStack {
                     Text(store.text(model.roomProtocol == .automatic ? "端口（可选）" : "共享端口")).frame(width: 85, alignment: .leading)
                     TextField(store.text(model.roomProtocol == .automatic ? "留空先建房" : "例如 25565"), text: $model.portText).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
-                    Button("创建房间") { model.create(playerName: store.preferences.playerName) }.buttonStyle(PCLActionStyle(highlight: true))
+                    Button("创建房间") { store.connectToMultiplayerRoom(asHost: true) }
+                        .buttonStyle(PCLActionStyle(highlight: true)).disabled(store.microsoftAccount.isRefreshing)
                 }
             }.padding(.vertical, 15)
         }
@@ -359,7 +380,8 @@ struct MultiplayerView: View {
                 }
                 HStack {
                     TextField("粘贴完整连接码", text: $model.inviteText).textFieldStyle(.roundedBorder)
-                    Button("加入房间") { model.join(playerName: store.preferences.playerName) }.buttonStyle(PCLActionStyle(highlight: true))
+                    Button("加入房间") { store.connectToMultiplayerRoom(asHost: false) }
+                        .buttonStyle(PCLActionStyle(highlight: true)).disabled(store.microsoftAccount.isRefreshing)
                 }
             }.padding(.vertical, 15)
         }

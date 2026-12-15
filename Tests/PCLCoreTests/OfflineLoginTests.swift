@@ -91,7 +91,7 @@ final class OfflineLoginTests: XCTestCase {
         let root = URL(fileURLWithPath: "/tmp/PCL forced offline skin")
         let config = LaunchConfiguration(gameDirectory: root, versionID: "1.20.4", playerName: "Steve",
                                          javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024,
-                                         offlineSkinModel: .alex)
+                                         offlineSkinModel: .alex, loginMode: .offline)
         let metadata: [String: Any] = ["mainClass": "net.minecraft.client.main.Main", "minecraftArguments":
             "--username ${auth_player_name} --uuid ${auth_uuid} --accessToken ${auth_access_token} --session ${auth_session} --alias ${access_token}"]
         let args = try MinecraftArguments.build(metadata: metadata, configuration: config, classpath: [], nativesDirectory: root)
@@ -108,7 +108,7 @@ final class OfflineLoginTests: XCTestCase {
     func testLaunchArgumentsUseOriginalOfflineIdentityAndNormalizedName() throws {
         let root = URL(fileURLWithPath: "/tmp/PCL offline parity")
         let config = LaunchConfiguration(gameDirectory: root, versionID: "1.20.4", playerName: "  玩¨家  ",
-                                         javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024)
+                                         javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024, loginMode: .offline)
         let metadata: [String: Any] = ["mainClass": "net.minecraft.client.main.Main", "arguments": [
             "jvm": [], "game": ["--username", "${auth_player_name}", "--uuid", "${auth_uuid}",
                                 "--accessToken", "${auth_access_token}", "--session", "${auth_session}",
@@ -129,7 +129,7 @@ final class OfflineLoginTests: XCTestCase {
 
     func testInvalidNameIsRejectedBeforeLaunchPlanReadsFilesOrJava() {
         let config = LaunchConfiguration(gameDirectory: URL(fileURLWithPath: "/tmp/not-a-game"), versionID: "1.20.4",
-                                         playerName: "  ¨  ", javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024)
+                                         playerName: "  ¨  ", javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024, loginMode: .offline)
         XCTAssertThrowsError(try MinecraftLauncher.makeLaunchPlan(configuration: config)) { error in
             XCTAssertEqual(error as? OfflineLoginError, .emptyName)
         }

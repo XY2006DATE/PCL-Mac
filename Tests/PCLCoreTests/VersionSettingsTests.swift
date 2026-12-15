@@ -23,6 +23,8 @@ final class VersionSettingsTests: XCTestCase {
 
     func testSettingsRoundTripResetAndCorruptionAreExplicit() throws {
         let root = try temporaryDirectory(), version = try profile(root: root)
+        let previous = try JSONDecoder().decode(VersionProfileSettings.self, from: Data(#"{"isolateGameDirectory":true}"#.utf8))
+        XCTAssertFalse(previous.automaticallyUpdateMods)
         XCTAssertEqual(try VersionSettingsRepository.load(version: version), VersionProfileSettings())
         let oldINI = version.directory.appendingPathComponent("PCL.ini")
         try Data("original Windows settings".utf8).write(to: oldINI)
@@ -35,6 +37,7 @@ final class VersionSettingsTests: XCTestCase {
         settings.memoryMB = 3072
         settings.extraJVMArguments = "-Dsome.path=\"a path\""
         settings.isolateGameDirectory = true
+        settings.automaticallyUpdateMods = true
         settings.width = 1280; settings.height = 720
         try VersionSettingsRepository.save(settings, for: version)
         XCTAssertEqual(try VersionSettingsRepository.load(version: version), settings)
@@ -119,24 +122,56 @@ final class VersionSettingsTests: XCTestCase {
         XCTAssertEqual(metadata["pclOriginalVersion"] as? String, "1.20.4")
     }
 
-    func testExportedScriptPreservesArgumentsWithoutShellExpansion() throws {
+    func testExportedScriptOpensOnlyTheAuthenticatedLauncherWithTheRequestedInstance() throws {
         let root = try temporaryDirectory()
-        let program = root.appendingPathComponent("test executable")
-        try Data("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\"\n".utf8).write(to: program)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
-        let work = root.appendingPathComponent("game's world")
+        let marker = root.appendingPathComponent("SHELL_EXPANDED")
+        let work = root.appendingPathComponent("game's world $(touch \(marker.path))")
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
-        let arguments = ["a b", "it's quoted", "$(touch SHELL_EXPANDED)", "; touch INJECTED"]
-        let plan = LaunchPlan(executable: program, arguments: arguments, workingDirectory: work)
+        let request = try VersionLaunchRequest(versionID: "我的版本 ' & + ;", gameDirectory: work)
         let script = root.appendingPathComponent("launch.command")
-        try VersionManager.exportLaunchScript(plan: plan, to: script)
-        let output = try NativeProcess.capture(script, [], timeout: 5)
+        try VersionManager.exportLaunchScript(request: request, to: script)
+        let exported = try String(contentsOf: script, encoding: .utf8)
+        let lines = exported.split(separator: "\n")
+        XCTAssertEqual(lines.count, 3)
+        let command = try XCTUnwrap(lines.last)
+        let prefix = "exec /usr/bin/open -b app.pcl.swiftui.thirdparty "
+        XCTAssertTrue(command.hasPrefix(prefix))
+        XCTAssertFalse(exported.contains("--accessToken"))
+        XCTAssertFalse(exported.contains("--session"))
+        XCTAssertFalse(exported.contains("--username"))
+        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: script.path)[.posixPermissions] as? NSNumber)?.intValue, 0o755)
+
+        // Substitute a printer for Launch Services so this checks real shell quoting without opening the app.
+        let probe = root.appendingPathComponent("probe.command")
+        let verifyQuoting = "#!/bin/zsh\nprintf '%s\\n' " + command.dropFirst(prefix.count) + "\n"
+        try Data(verifyQuoting.utf8).write(to: probe)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: probe.path)
+        let output = try NativeProcess.capture(probe, [], timeout: 5)
         XCTAssertEqual(output.status, 0)
-        let lines = output.text.split(separator: "\n").map(String.init)
-        XCTAssertEqual(Array(lines.dropFirst()), arguments)
-        XCTAssertEqual(URL(fileURLWithPath: try XCTUnwrap(lines.first)).resolvingSymlinksInPath(), work.resolvingSymlinksInPath())
-        XCTAssertFalse(FileManager.default.fileExists(atPath: work.appendingPathComponent("SHELL_EXPANDED").path))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: work.appendingPathComponent("INJECTED").path))
+        XCTAssertEqual(output.text.split(separator: "\n").map(String.init), [request.url.absoluteString])
+        let decoded = try VersionLaunchRequest(url: XCTUnwrap(URL(string: output.text.trimmingCharacters(in: .newlines))))
+        XCTAssertEqual(decoded.versionID, request.versionID)
+        XCTAssertEqual(decoded.gameDirectory, request.gameDirectory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func testLaunchRequestRejectsForeignAndMalformedURLs() throws {
+        let invalid = [
+            "https://instance?version=1.20.4&gameDirectory=/game",
+            "pcl-mac-launch://foreign?version=1.20.4&gameDirectory=/game",
+            "pcl-mac-launch://user@instance?version=1.20.4&gameDirectory=/game",
+            "pcl-mac-launch://instance:443?version=1.20.4&gameDirectory=/game",
+            "pcl-mac-launch://instance/other?version=1.20.4&gameDirectory=/game",
+            "pcl-mac-launch://instance?version=1.20.4&gameDirectory=/game#extra",
+            "pcl-mac-launch://instance?version=1.20.4&version=other",
+            "pcl-mac-launch://instance?version=1.20.4&gameDirectory=/game&extra=true",
+            "pcl-mac-launch://instance?version=..%2F1.20.4&gameDirectory=/game",
+            "pcl-mac-launch://instance?version=1.20.4&gameDirectory=relative",
+            "pcl-mac-launch://instance?version=1.20.4&gameDirectory=/ga%00me"
+        ]
+        for address in invalid {
+            XCTAssertThrowsError(try VersionLaunchRequest(url: XCTUnwrap(URL(string: address))), address)
+        }
     }
 
     func testIsolatedLaunchKeepsSharedAssetsAndLibrariesAndChangesWorkingDirectory() throws {
@@ -146,7 +181,7 @@ final class VersionSettingsTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: java.path)
         let config = LaunchConfiguration(gameDirectory: root, versionID: version.id, playerName: "Player", javaExecutable: java,
                                          memoryMB: 2048, width: 1280, height: 720, extraJVMArguments: "-Dtest.override=true",
-                                         runtimeGameDirectory: version.directory)
+                                         runtimeGameDirectory: version.directory, loginMode: .offline)
         let plan = try MinecraftLauncher.makeLaunchPlan(configuration: config)
         let gameIndex = try XCTUnwrap(plan.arguments.firstIndex(of: "--gameDir"))
         let assetsIndex = try XCTUnwrap(plan.arguments.firstIndex(of: "--assetsDir"))
@@ -164,7 +199,7 @@ final class VersionSettingsTests: XCTestCase {
 
     func testCustomProfileCannotBypassOriginalVersionUsernameLimit() throws {
         let root = try temporaryDirectory(), version = try profile("My Alias", root: root, extra: ["pclOriginalVersion": "1.20.4"])
-        let config = LaunchConfiguration(gameDirectory: root, versionID: version.id, playerName: "12345678901234567", javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024)
+        let config = LaunchConfiguration(gameDirectory: root, versionID: version.id, playerName: "12345678901234567", javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024, loginMode: .offline)
         XCTAssertThrowsError(try MinecraftLauncher.makeLaunchPlan(configuration: config)) { error in
             XCTAssertEqual(error as? OfflineLoginError, .nameTooLong)
         }

@@ -10,6 +10,7 @@ public struct VersionProfileSettings: Codable, Sendable, Equatable {
     public var javaPath = ""
     public var extraJVMArguments = ""
     public var isolateGameDirectory = false
+    public var automaticallyUpdateMods = false
     public var width = 1100
     public var height = 700
     // Nil preserves the pre-existing all-or-nothing setting when reading older profiles.
@@ -43,7 +44,7 @@ public struct VersionProfileSettings: Codable, Sendable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case displayDescription, iconName, category, isFavorite, useGlobalLaunchSettings
-        case memoryMB, javaPath, extraJVMArguments, isolateGameDirectory, width, height
+        case memoryMB, javaPath, extraJVMArguments, isolateGameDirectory, automaticallyUpdateMods, width, height
         case memoryMode, javaMode, jvmArgumentsMode, windowMode, javaVersionRange
         case extraGameArguments, customInfo, serverAddress, garbageCollector
     }
@@ -59,6 +60,7 @@ public struct VersionProfileSettings: Codable, Sendable, Equatable {
         javaPath = try values.decodeIfPresent(String.self, forKey: .javaPath) ?? ""
         extraJVMArguments = try values.decodeIfPresent(String.self, forKey: .extraJVMArguments) ?? ""
         isolateGameDirectory = try values.decodeIfPresent(Bool.self, forKey: .isolateGameDirectory) ?? false
+        automaticallyUpdateMods = try values.decodeIfPresent(Bool.self, forKey: .automaticallyUpdateMods) ?? false
         width = try values.decodeIfPresent(Int.self, forKey: .width) ?? 1100
         height = try values.decodeIfPresent(Int.self, forKey: .height) ?? 700
         memoryMode = try values.decodeIfPresent(String.self, forKey: .memoryMode)
@@ -185,6 +187,7 @@ public struct VersionJavaRange: Sendable {
 public enum VersionManagementError: LocalizedError {
     case invalidSettings(String)
     case invalidName
+    case invalidLaunchRequest
     case destinationExists
     case dependentVersion(String)
     case unsupportedRename
@@ -194,11 +197,63 @@ public enum VersionManagementError: LocalizedError {
         switch self {
         case .invalidSettings(let reason): return "版本设置无效：\(reason)"
         case .invalidName: return "版本名不能为空，不能包含路径符号、控制字符、感叹号或分号，不能以点开头，也不能以空格或句点结尾。"
+        case .invalidLaunchRequest: return "启动链接无效，请从版本设置重新导出启动脚本。"
         case .destinationExists: return "已有同名版本，请使用其他名称。"
         case .dependentVersion(let name): return "版本 \(name) 依赖当前版本，暂时不能重命名。"
         case .unsupportedRename: return "当前版本目录或配置不适合安全重命名。"
         case .rollbackFailed(let path): return "重命名未完成，原版本文件保留在：\(path)"
         }
+    }
+}
+
+/// A request to open the selected instance in PCL Mac for normal account checks and launch confirmation.
+public struct VersionLaunchRequest: Sendable {
+    public static let scheme = "pcl-mac-launch"
+    private static let bundleIdentifier = "app.pcl.swiftui.thirdparty"
+
+    public let versionID: String
+    public let gameDirectory: URL
+    public let url: URL
+
+    public init(versionID: String, gameDirectory: URL) throws {
+        try MinecraftVersionMetadata.validateVersionID(versionID)
+        let fileHost = gameDirectory.host ?? ""
+        guard versionID.rangeOfCharacter(from: .controlCharacters) == nil,
+              gameDirectory.isFileURL, gameDirectory.path.hasPrefix("/"),
+              gameDirectory.path.rangeOfCharacter(from: .controlCharacters) == nil,
+              fileHost.isEmpty || fileHost == "localhost" else {
+            throw VersionManagementError.invalidLaunchRequest
+        }
+        let root = URL(fileURLWithPath: gameDirectory.standardizedFileURL.path, isDirectory: true)
+        var components = URLComponents()
+        components.scheme = Self.scheme
+        components.host = "instance"
+        components.queryItems = [
+            URLQueryItem(name: "version", value: versionID),
+            URLQueryItem(name: "gameDirectory", value: root.path)
+        ]
+        guard let url = components.url else { throw VersionManagementError.invalidLaunchRequest }
+        self.versionID = versionID
+        self.gameDirectory = root
+        self.url = url
+    }
+
+    public init(url: URL) throws {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme == Self.scheme, components.host == "instance", components.path.isEmpty,
+              components.user == nil, components.password == nil, components.port == nil, components.fragment == nil,
+              let items = components.queryItems, items.count == 2,
+              let version = items.first(where: { $0.name == "version" })?.value,
+              let root = items.first(where: { $0.name == "gameDirectory" })?.value, root.hasPrefix("/"),
+              root.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw VersionManagementError.invalidLaunchRequest
+        }
+        try self.init(versionID: version, gameDirectory: URL(fileURLWithPath: root, isDirectory: true))
+    }
+
+    fileprivate var launchCommand: String {
+        let quotedURL = "'" + url.absoluteString.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        return "exec /usr/bin/open -b \(Self.bundleIdentifier) \(quotedURL)"
     }
 }
 
@@ -322,16 +377,11 @@ public enum VersionManager {
         return newName
     }
 
-    public static func exportLaunchScript(plan: LaunchPlan, to destination: URL) throws {
-        let values = [plan.executable.path, plan.workingDirectory.path] + plan.arguments
-        guard !values.contains(where: { $0.contains("\0") }) else { throw LauncherError.invalidArguments("脚本参数含有空字符") }
-        let command = ([plan.executable.path] + plan.arguments).map(shellQuoted).joined(separator: " ")
-        let script = "#!/bin/zsh\n# Plain Craft Launcher (PCL) macOS — offline launch\ncd -- \(shellQuoted(plan.workingDirectory.path)) || exit 1\nexec \(command)\n"
+    public static func exportLaunchScript(request: VersionLaunchRequest, to destination: URL) throws {
+        let script = "#!/bin/zsh\n# Plain Craft Launcher (PCL) macOS\n\(request.launchCommand)\n"
         try Data(script.utf8).write(to: destination, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path)
     }
-
-    private static func shellQuoted(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
     private static func sameFile(_ first: URL, _ second: URL) throws -> Bool {
         let a = try FileManager.default.attributesOfItem(atPath: first.path)

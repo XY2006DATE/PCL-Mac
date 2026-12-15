@@ -212,7 +212,7 @@ final class OptiFineInstallerTests: XCTestCase {
                 let path="assets/log_configs/"+name,source=try MinecraftVersionMetadata.safeFile(relativePath:path,under:cache),destination=try MinecraftVersionMetadata.safeFile(relativePath:path,under:root)
                 if !FileManager.default.fileExists(atPath:destination.path) {try FileManager.default.createDirectory(at:destination.deletingLastPathComponent(),withIntermediateDirectories:true);try ModpackImporter.cloneOrCopy(source,to:destination)}
             }
-            let plan=try MinecraftLauncher.makeLaunchPlan(configuration:.init(gameDirectory:root,versionID:id,playerName:"PCLSmoke",javaExecutable:java,memoryMB:2048,runtimeGameDirectory:folder))
+            let plan=try MinecraftLauncher.makeLaunchPlan(configuration:.init(gameDirectory:root,versionID:id,playerName:"PCLSmoke",javaExecutable:java,memoryMB:2048,runtimeGameDirectory:folder, loginMode: .offline))
             XCTAssertTrue(plan.arguments.contains{$0.contains("jopt-simple")})
             XCTAssertTrue(plan.arguments.contains("--username"));XCTAssertTrue(plan.arguments.contains("optifine.OptiFineTweaker"));XCTAssertTrue(plan.arguments.contains("net.minecraft.launchwrapper.Launch"))
             XCTAssertFalse(plan.arguments.contains{$0.contains("${")})

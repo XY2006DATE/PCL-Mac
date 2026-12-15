@@ -1,5 +1,8 @@
 #!/bin/zsh
 set -euo pipefail
+# The public app, notarization ticket and installation notes must also be
+# readable by other local users when installed into /Applications.
+umask 022
 
 project_dir="${0:A:h:h}"
 cd "$project_dir"
@@ -15,6 +18,7 @@ trap 'rm -rf "$staging"' EXIT
 app="$staging/PCL Mac版.app"
 ditto ".build/dist.noindex/PCL Mac版.app" "$app"
 cp NOTICE "$app/Contents/Resources/NOTICE"
+chmod -R a+rX "$app"
 # Remove linker debug entries that retain absolute object-file paths.
 strip -S "$app/Contents/MacOS/PCL-SwiftUI"
 identity="${PCL_RELEASE_SIGN_IDENTITY:--}"
@@ -22,7 +26,8 @@ if [[ "$identity" == '-' ]]; then
   codesign --force --deep --sign - "$app"
   signing_note='此安装包使用本地临时签名，未经 Apple 公证。'
 else
-  codesign --force --deep --options runtime --timestamp --sign "$identity" "$app"
+  codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/Helpers/PCLLinkSupervisor"
+  codesign --force --options runtime --timestamp --sign "$identity" "$app"
   signing_note='此安装包使用 Developer ID 签名，未经 Apple 公证。'
 fi
 codesign --verify --deep --strict "$app"

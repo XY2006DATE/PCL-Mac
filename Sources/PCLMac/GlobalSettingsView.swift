@@ -80,9 +80,9 @@ private struct SettingsBackup: Codable {
         let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "PCL-Mac-settings.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            // Exclude account names, game directory, Java path and local media locations.
+            // Exclude the game directory, Java path and local media locations.
             var launch = preferences
-            launch.playerName = ""; launch.gamePath = ""; launch.javaPath = ""; launch.selectedVersion = ""
+            launch.gamePath = ""; launch.javaPath = ""; launch.selectedVersion = ""
             var settings = globalSettings; settings.backgroundPath = ""; settings.musicPath = ""
             let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(SettingsBackup(launch: launch, settings: settings)).write(to: url, options: .atomic)
@@ -101,8 +101,8 @@ private struct SettingsBackup: Codable {
             var validation = VersionProfileSettings()
             validation.extraJVMArguments = backup.launch.extraJVMArguments
             try validation.validate()
-            // Never trust imported filesystem paths or identities.
-            backup.launch.playerName = preferences.playerName; backup.launch.gamePath = preferences.gamePath
+            // Keep filesystem paths local to this installation.
+            backup.launch.gamePath = preferences.gamePath
             backup.launch.javaPath = preferences.javaPath; backup.launch.selectedVersion = preferences.selectedVersion
             backup.settings.backgroundPath = globalSettings.backgroundPath; backup.settings.musicPath = globalSettings.musicPath
             preferences = backup.launch; globalSettings = backup.settings
@@ -112,6 +112,7 @@ private struct SettingsBackup: Codable {
 
 struct GlobalSettingsView: View {
     let launchBasics: AnyView
+    @State private var showsMicrosoftConfiguration = false
     @EnvironmentObject private var store: LauncherStore
     var body: some View {
         Group {
@@ -361,8 +362,71 @@ struct GlobalSettingsView: View {
                 HStack {
                     Button("启动日志") { store.page = .activity }
                     Button("导出日志") { store.exportLogs() }.disabled(store.logs.isEmpty)
+                    Button("Microsoft 应用配置") { showsMicrosoftConfiguration = true }
+                        .disabled(store.isBusy || store.isGameRunning || store.microsoftAccount.isSigningIn || store.microsoftAccount.isRefreshing)
                 }.buttonStyle(PCLActionStyle())
+                .sheet(isPresented: $showsMicrosoftConfiguration) {
+                    MicrosoftClientConfigurationSheet(account: store.microsoftAccount)
+                }
             }
+        }
+    }
+}
+
+private struct MicrosoftClientConfigurationSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var account: MicrosoftAccountStore
+    @State private var draft = ""
+    @State private var confirmsAccountChange = false
+    @State private var showsSaveError = false
+
+    private var value: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Microsoft 应用配置").font(.custom("PCL English", size: 19)).foregroundStyle(Color.pclBlue)
+            Text("输入已获 Minecraft 服务授权的应用程序（客户端）ID。留空时使用应用内置配置（如有）。")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            TextField("应用程序（客户端）ID", text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("应用程序（客户端）ID")
+            if showsSaveError, let error = account.errorMessage {
+                Text(LocalizedStringKey(error)).font(.system(size: 12)).foregroundStyle(.red).textSelection(.enabled)
+            }
+            HStack {
+                Spacer()
+                Button("取消", role: .cancel) { dismiss() }
+                    .buttonStyle(PCLActionStyle()).keyboardShortcut(.cancelAction)
+                Button("保存配置", action: requestSave)
+                    .buttonStyle(PCLActionStyle(highlight: true)).keyboardShortcut(.defaultAction)
+                    .disabled(value.caseInsensitiveCompare(account.clientID) == .orderedSame)
+            }
+        }
+        .font(.custom("PCL English", size: 13))
+        .padding(25).frame(width: 420)
+        .onAppear { draft = account.clientID }
+        .onChange(of: draft) { _, _ in showsSaveError = false }
+        .alert("修改 Microsoft 应用 ID？", isPresented: $confirmsAccountChange) {
+            Button("取消", role: .cancel) {}
+            Button("保存应用 ID", action: save)
+        } message: {
+            Text("更换应用 ID 后，需要重新登录正版账号。")
+        }
+    }
+
+    private func requestSave() {
+        if account.isSignedIn {
+            confirmsAccountChange = true
+        } else {
+            save()
+        }
+    }
+
+    private func save() {
+        if account.saveClientID(value) {
+            dismiss()
+        } else {
+            showsSaveError = true
         }
     }
 }

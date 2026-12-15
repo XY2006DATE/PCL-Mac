@@ -79,7 +79,7 @@ final class LegacyOpenGLCompatibilityTests: XCTestCase {
         metadata["pclOriginalVersion"] = "1.12.2"
         var config = LaunchConfiguration(gameDirectory: root, versionID: "1.12.2", playerName: "PCLSmoke",
                                         javaExecutable: URL(fileURLWithPath: "/unused/java"), memoryMB: 1024,
-                                        extraJVMArguments: "-javaagent:/tmp/user-owned-agent.jar -Duser.setting=keep", javaMajorVersion: 8)
+                                        extraJVMArguments: "-javaagent:/tmp/user-owned-agent.jar -Duser.setting=keep", javaMajorVersion: 8, loginMode: .offline)
         let arguments = try MinecraftArguments.build(metadata: metadata, configuration: config, classpath: [], nativesDirectory: root)
         XCTAssertTrue(arguments.contains("-javaagent:/tmp/user-owned-agent.jar"))
         XCTAssertTrue(arguments.contains("-Duser.setting=keep"))

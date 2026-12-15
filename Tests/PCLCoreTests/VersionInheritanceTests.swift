@@ -79,7 +79,7 @@ final class VersionInheritanceTests: XCTestCase {
         try Data("client".utf8).write(to: directory.appendingPathComponent("versions/1.20.4/1.20.4.jar"))
         try profile("fabric-test", ["id": "fabric-test", "inheritsFrom": "1.20.4", "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient"], root: directory)
         let plan = try MinecraftLauncher.makeLaunchPlan(configuration: LaunchConfiguration(gameDirectory: directory,
-            versionID: "fabric-test", playerName: "Player", javaExecutable: java, memoryMB: 1024))
+            versionID: "fabric-test", playerName: "Player", javaExecutable: java, memoryMB: 1024, loginMode: .offline))
         XCTAssertTrue(plan.arguments.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"))
         let client = try MinecraftVersionMetadata.safeFile(relativePath: "versions/1.20.4/1.20.4.jar", under: directory)
         XCTAssertTrue(plan.arguments.contains(client.path))

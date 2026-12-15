@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-public struct LaunchPlan: Sendable {
+public struct LaunchPlan: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public let executable: URL
     public let arguments: [String]
     public let workingDirectory: URL
@@ -13,9 +13,17 @@ public struct LaunchPlan: Sendable {
         self.workingDirectory = workingDirectory
         self.warnings = warnings
     }
+
+    public var description: String { "LaunchPlan(\(executable.lastPathComponent))" }
+    public var debugDescription: String { description }
 }
 
 enum MinecraftArguments {
+    private static let accountOptions: Set<String> = [
+        "--username", "--uuid", "--accesstoken", "--session", "--usertype", "--userproperties", "--xuid", "--clientid"
+    ]
+    private static let credentialPlaceholders = ["${auth_access_token}", "${access_token}", "${auth_session}"]
+
     static func offlineUUID(for name: String) -> String {
         OfflineLogin.uuid(for: name)
     }
@@ -62,7 +70,19 @@ enum MinecraftArguments {
 
     static func build(metadata: [String: Any], configuration: LaunchConfiguration, classpath: [URL], nativesDirectory: URL) throws -> [String] {
         let originalVersion = metadata["pclOriginalVersion"] as? String ?? metadata["id"] as? String ?? configuration.versionID
-        let playerName = try OfflineLogin.validateName(configuration.playerName, versionID: originalVersion)
+        let playerName: String, uuid: String, accessToken: String, session: String
+        let onlineSession = try configuration.validatedSession()
+        if let onlineSession {
+            playerName = onlineSession.playerName
+            uuid = try onlineSession.validatedProfileID()
+            accessToken = onlineSession.accessToken
+            session = "token:\(accessToken):\(uuid)"
+        } else {
+            playerName = try OfflineLogin.validateName(configuration.playerName, versionID: originalVersion)
+            uuid = OfflineLogin.uuid(for: playerName, skinModel: configuration.offlineSkinModel, customSkinIsSlim: configuration.customSkinIsSlim)
+            accessToken = uuid
+            session = uuid
+        }
         let indexID = (metadata["assetIndex"] as? [String: Any])?["id"] as? String ?? metadata["assets"] as? String ?? "legacy"
         try MinecraftVersionMetadata.validateVersionID(indexID)
         let assetsDirectory = try MinecraftVersionMetadata.safeFile(relativePath: "assets", under: configuration.gameDirectory)
@@ -71,7 +91,6 @@ enum MinecraftArguments {
         if let data = try? Data(contentsOf: indexFile), let index = try? JSONSerialization.jsonObject(with: data) as? [String: Any], index["virtual"] as? Bool == true {
             gameAssetsDirectory = try MinecraftVersionMetadata.safeFile(relativePath: "virtual/\(indexID)", under: assetsDirectory)
         }
-        let uuid = OfflineLogin.uuid(for: playerName, skinModel: configuration.offlineSkinModel, customSkinIsSlim: configuration.customSkinIsSlim)
         let variables = [
             "auth_player_name": playerName,
             "version_name": configuration.versionID,
@@ -80,9 +99,9 @@ enum MinecraftArguments {
             "game_assets": gameAssetsDirectory.path,
             "assets_index_name": indexID,
             "auth_uuid": uuid,
-            "auth_access_token": uuid,
-            "access_token": uuid,
-            "auth_session": uuid,
+            "auth_access_token": accessToken,
+            "access_token": accessToken,
+            "auth_session": session,
             "user_type": "msa",
             "user_properties": "{}",
             "version_type": configuration.customInfo.isEmpty ? (metadata["type"] as? String ?? "release") : configuration.customInfo,
@@ -95,7 +114,7 @@ enum MinecraftArguments {
             "primary_jar": configuration.gameDirectory.appendingPathComponent("versions/\(metadata["jar"] as? String ?? configuration.versionID)/\(metadata["jar"] as? String ?? configuration.versionID).jar").path,
             "resolution_width": String(configuration.width),
             "resolution_height": String(configuration.height),
-            "auth_xuid": "0",
+            "auth_xuid": onlineSession?.xuid ?? "0",
             "clientid": ""
         ]
         let features = ["has_custom_resolution": true, "is_demo_user": false, "has_quick_plays_support": false]
@@ -156,7 +175,14 @@ enum MinecraftArguments {
             // Split before substitution so paths with spaces remain a single Java argument.
             game = try resolve(tokenize(legacy), variables: variables, features: features)
         } else { throw LauncherError.unsupportedVersion("缺少 Minecraft 启动参数") }
-        game += try resolve(tokenize(configuration.extraGameArguments), variables: variables, features: features)
+        let extraGame = try tokenize(configuration.extraGameArguments)
+        if extraGame.contains(where: { argument in
+            let option = argument.split(separator: "=", maxSplits: 1).first?.lowercased() ?? ""
+            return accountOptions.contains(option) || credentialPlaceholders.contains(where: argument.contains)
+        }) {
+            throw LauncherError.invalidArguments("自定义游戏参数不能覆盖账号信息或引用会话令牌。")
+        }
+        game += try resolve(extraGame, variables: variables, features: features)
         // ModLaunch.vb: LiteLoader/Forge must use OptiFine's cooperative
         // tweaker last, otherwise both tweakers supply --version twice.
         let libraries = (metadata["libraries"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
@@ -191,6 +217,54 @@ enum MinecraftArguments {
     }
 }
 
+extension LaunchConfiguration {
+    /// The only valid nil result is an explicitly selected offline identity.
+    func validatedSession() throws -> MinecraftGameSession? {
+        switch loginMode {
+        case .microsoft:
+            guard let onlineSession else { throw MicrosoftAuthenticationError.reauthenticationRequired }
+            try onlineSession.requireUnexpired()
+            return onlineSession
+        case .offline:
+            guard onlineSession == nil else {
+                throw LauncherError.invalidArguments("离线模式不能使用 Microsoft 登录会话。请重新选择登录方式。")
+            }
+            return nil
+        }
+    }
+}
+
+private extension MinecraftGameSession {
+    func requireUnexpired() throws {
+        guard expiresAt.timeIntervalSinceNow > 0 else {
+            throw MicrosoftAuthenticationError.reauthenticationRequired
+        }
+    }
+
+    func validatedProfileID() throws -> String {
+        let dashlessID = UUID(uuidString: profileID)?.uuidString.replacingOccurrences(of: "-", with: "") ?? profileID
+        guard playerName.range(of: #"\A[A-Za-z0-9_]{1,16}\z"#, options: .regularExpression) != nil,
+              dashlessID.range(of: #"\A[0-9A-Fa-f]{32}\z"#, options: .regularExpression) != nil,
+              !accessToken.isEmpty,
+              accessToken.rangeOfCharacter(from: CharacterSet.whitespacesAndNewlines.union(.controlCharacters)) == nil else {
+            throw LauncherError.invalidArguments("正版会话无效，请重新登录 Microsoft 账户。")
+        }
+        return dashlessID.lowercased()
+    }
+
+    func redactingAccessToken(in message: String) -> String {
+        guard !accessToken.isEmpty else { return message }
+        return message.replacingOccurrences(of: accessToken, with: "[已隐藏]")
+    }
+
+    func redactingAccessToken(from error: Error) -> Error {
+        let original = error as NSError
+        let detail = redactingAccessToken(in: original.localizedDescription)
+        guard detail != original.localizedDescription else { return error }
+        return NSError(domain: original.domain, code: original.code, userInfo: [NSLocalizedDescriptionKey: detail])
+    }
+}
+
 public final class MinecraftLauncher: @unchecked Sendable {
     private let lock = NSLock()
     private var process: Process?
@@ -204,15 +278,31 @@ public final class MinecraftLauncher: @unchecked Sendable {
     }
 
     public static func makeLaunchPlan(configuration: LaunchConfiguration) throws -> LaunchPlan {
+        let session = try configuration.validatedSession()
+        do {
+            let plan = try prepareLaunchPlan(configuration: configuration)
+            try session?.requireUnexpired()
+            return plan
+        } catch {
+            throw session?.redactingAccessToken(from: error) ?? error
+        }
+    }
+
+    private static func prepareLaunchPlan(configuration: LaunchConfiguration) throws -> LaunchPlan {
         var configuration = configuration
-        // Reject an empty/quoted name before touching the filesystem. The base-version
-        // length limit is checked again after reading metadata for custom profile names.
-        configuration.playerName = try OfflineLogin.validateName(configuration.playerName)
+        if let onlineSession = configuration.onlineSession {
+            _ = try onlineSession.validatedProfileID()
+        } else {
+            // Reject an empty or quoted offline name before touching the filesystem.
+            configuration.playerName = try OfflineLogin.validateName(configuration.playerName)
+        }
         guard configuration.memoryMB >= 256, configuration.width >= 320, configuration.height >= 240 else { throw LauncherError.invalidArguments("内存或窗口大小超出允许范围") }
         guard !configuration.gameDirectory.path.contains(":") else { throw LauncherError.invalidArguments("游戏目录不能包含冒号（Java 类路径分隔符）。") }
         let metadata = try MinecraftVersionMetadata.resolve(versionID: configuration.versionID, gameDirectory: configuration.gameDirectory)
-        let originalVersion = metadata["pclOriginalVersion"] as? String ?? metadata["id"] as? String ?? configuration.versionID
-        configuration.playerName = try OfflineLogin.validateName(configuration.playerName, versionID: originalVersion)
+        if configuration.onlineSession == nil {
+            let originalVersion = metadata["pclOriginalVersion"] as? String ?? metadata["id"] as? String ?? configuration.versionID
+            configuration.playerName = try OfflineLogin.validateName(configuration.playerName, versionID: originalVersion)
+        }
         let runtimeDirectory: URL
         if let requested = configuration.runtimeGameDirectory {
             let root = configuration.gameDirectory.standardizedFileURL
@@ -320,9 +410,13 @@ public final class MinecraftLauncher: @unchecked Sendable {
         preparing = true
         lock.unlock()
         defer { lock.lock(); preparing = false; lock.unlock() }
-        onOutput("正在检查版本、Java 与原生库……")
+        let session = try configuration.validatedSession()
+        let safeOutput: @Sendable (String) -> Void = { line in
+            onOutput(session?.redactingAccessToken(in: line) ?? line)
+        }
+        safeOutput("正在检查版本、Java 与原生库……")
         let plan = try Self.makeLaunchPlan(configuration: configuration)
-        plan.warnings.forEach(onOutput)
+        plan.warnings.forEach(safeOutput)
         let child = Process()
         let output = Pipe()
         child.executableURL = plan.executable
@@ -331,16 +425,11 @@ public final class MinecraftLauncher: @unchecked Sendable {
         child.standardInput = FileHandle.nullDevice
         child.standardOutput = output
         child.standardError = output
-        let buffer = GameOutputBuffer(callback: onOutput)
-        output.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if !data.isEmpty { buffer.append(data) }
-        }
+        let buffer = GameOutputBuffer(callback: safeOutput)
+        output.fileHandleForReading.readabilityHandler = { buffer.read(from: $0) }
         child.terminationHandler = { [weak self] process in
             output.fileHandleForReading.readabilityHandler = nil
-            let remaining = output.fileHandleForReading.readDataToEndOfFile()
-            if !remaining.isEmpty { buffer.append(remaining) }
-            buffer.finish()
+            buffer.read(from: output.fileHandleForReading, final: true)
             if let self {
                 self.lock.lock()
                 if self.process === process { self.process = nil }
@@ -349,13 +438,16 @@ public final class MinecraftLauncher: @unchecked Sendable {
             onExit(process.terminationStatus)
         }
         lock.lock(); process = child; lock.unlock()
-        do { try child.run() }
+        do {
+            try session?.requireUnexpired()
+            try child.run()
+        }
         catch {
             output.fileHandleForReading.readabilityHandler = nil
             lock.lock(); process = nil; lock.unlock()
-            throw error
+            throw session?.redactingAccessToken(from: error) ?? error
         }
-        onOutput("已启动 Minecraft \(configuration.versionID)（PID \(child.processIdentifier)）。")
+        safeOutput("已启动 Minecraft \(configuration.versionID)（PID \(child.processIdentifier)）。")
     }
 
     public func stop() {
@@ -366,25 +458,42 @@ public final class MinecraftLauncher: @unchecked Sendable {
 
 private final class GameOutputBuffer: @unchecked Sendable {
     private var pending = Data()
+    private var discardingLine = false
+    private var finished = false
     private let lock = NSLock()
     private let callback: @Sendable (String) -> Void
-    init(callback: @escaping @Sendable (String) -> Void) { self.callback = callback }
 
-    func append(_ data: Data) {
-        lock.lock()
-        pending.append(data)
-        var lines: [String] = []
-        while let newline = pending.firstIndex(of: 10) {
-            lines.append(String(decoding: pending[..<newline], as: UTF8.self))
-            pending.removeSubrange(...newline)
-        }
-        if pending.count > 64 * 1024 { lines.append(String(decoding: pending, as: UTF8.self)); pending.removeAll(keepingCapacity: true) }
-        lock.unlock()
-        lines.forEach(callback)
+    init(callback: @escaping @Sendable (String) -> Void) {
+        self.callback = callback
     }
 
-    func finish() {
-        lock.lock(); let tail = pending; pending.removeAll(); lock.unlock()
-        if !tail.isEmpty { callback(String(decoding: tail, as: UTF8.self)) }
+    func read(from handle: FileHandle, final: Bool = false) {
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
+        // Read and buffer under the same lock so termination cannot overtake a
+        // readability callback holding a partial access token.
+        pending.append(final ? handle.readDataToEndOfFile() : handle.availableData)
+        var lines: [String] = []
+        while let newline = pending.firstIndex(of: 10) {
+            if !discardingLine { lines.append(String(decoding: pending[..<newline], as: UTF8.self)) }
+            pending.removeSubrange(...newline)
+            discardingLine = false
+        }
+        if discardingLine {
+            pending.removeAll(keepingCapacity: true)
+        } else if !final, pending.count > 64 * 1024 {
+            // A partial line can end inside the access token. Wait for a line break
+            // before delivering any further output from an authenticated process.
+            discardingLine = true
+            lines.append("[已省略超长游戏日志]")
+            pending.removeAll(keepingCapacity: true)
+        }
+        if final {
+            if !pending.isEmpty { lines.append(String(decoding: pending, as: UTF8.self)) }
+            pending.removeAll()
+            finished = true
+        }
+        lock.unlock()
+        lines.forEach(callback)
     }
 }

@@ -303,7 +303,7 @@ private final class CommunityInstallProtocol: URLProtocol, @unchecked Sendable {
     }
 }
 
-private func communityZIP(_ files: [(String, Data)]) throws -> Data {
+func communityZIP(_ files: [(String, Data)]) throws -> Data {
     var result = Data(), central = Data()
     func append16(_ value: Int, to output: inout Data) { var raw = UInt16(value).littleEndian; withUnsafeBytes(of: &raw) { output.append(contentsOf: $0) } }
     func append32(_ value: UInt32, to output: inout Data) { var raw = value.littleEndian; withUnsafeBytes(of: &raw) { output.append(contentsOf: $0) } }

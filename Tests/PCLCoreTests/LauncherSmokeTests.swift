@@ -2,6 +2,20 @@ import Foundation
 import XCTest
 @testable import PCLCore
 
+enum SmokeLaunchAuthentication {
+    static func signIn() async throws -> MinecraftGameSession {
+        guard let configured = ProcessInfo.processInfo.environment["PCL_SMOKE_MICROSOFT_CLIENT_ID"],
+              let clientID = MicrosoftAuthentication.normalizedClientID(configured) else {
+            throw XCTSkip("Set PCL_SMOKE_MICROSOFT_CLIENT_ID to an approved app ID to verify a real Minecraft account before a smoke launch.")
+        }
+        let authentication = MicrosoftAuthentication(clientID: clientID)
+        let deviceCode = try await authentication.requestDeviceCode()
+        print("Open \(deviceCode.verificationURL.absoluteString) and enter device code \(deviceCode.userCode) to authorize the smoke test.")
+        fflush(stdout)
+        return try await authentication.completeSignIn(deviceCode).gameSession
+    }
+}
+
 /// Explicit opt-in integration check. Normal test runs never download Minecraft or open a game.
 /// PCL_REAL_SMOKE_GAME_DIR selects an isolated game directory; PCL_SMOKE_PREPARE_ONLY=1 only
 /// installs and validates the launch plan. The second invocation reuses hash-checked downloads.
@@ -26,7 +40,7 @@ final class LauncherSmokeTests: XCTestCase {
         let local = try XCTUnwrap(installed.first(where: { $0.id == versionID }))
         let runtimes = JavaDiscovery.discover()
         let runtime = try XCTUnwrap(runtimes.first(where: { $0.majorVersion == local.requiredJava && $0.architecture == InstallPlatform.architecture }))
-        let config = LaunchConfiguration(gameDirectory: directory, versionID: versionID, playerName: "PCLSmoke", javaExecutable: runtime.executable, memoryMB: 2048)
+        var config = LaunchConfiguration(gameDirectory: directory, versionID: versionID, playerName: "PCLSmoke", javaExecutable: runtime.executable, memoryMB: 2048, loginMode: .offline)
         let plan = try MinecraftLauncher.makeLaunchPlan(configuration: config)
         XCTAssertTrue(plan.arguments.contains("net.minecraft.client.main.Main"))
         XCTAssertTrue(plan.arguments.contains("-XstartOnFirstThread"))
@@ -34,6 +48,8 @@ final class LauncherSmokeTests: XCTestCase {
         print("SMOKE_PREPARED version=\(versionID) java=\(runtime.majorVersion) arch=\(runtime.architecture) directory=\(directory.path)")
         fflush(stdout)
         if environment["PCL_SMOKE_PREPARE_ONLY"] == "1" { return }
+        config.loginMode = .microsoft
+        config.onlineSession = try await SmokeLaunchAuthentication.signIn()
         let output = SmokeGameOutput(logFile: directory.appendingPathComponent("pcl-smoke.log"))
         let launcher = MinecraftLauncher()
         defer { launcher.stop() }

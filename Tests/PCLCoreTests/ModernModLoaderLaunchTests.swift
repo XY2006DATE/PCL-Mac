@@ -83,7 +83,7 @@ final class ModernModLoaderLaunchTests: XCTestCase {
         ], root: root)
 
         let plan = try MinecraftLauncher.makeLaunchPlan(configuration: LaunchConfiguration(
-            gameDirectory: root, versionID: profileID, playerName: "OfflineUser", javaExecutable: java, memoryMB: 2048))
+            gameDirectory: root, versionID: profileID, playerName: "OfflineUser", javaExecutable: java, memoryMB: 2048, loginMode: .offline))
         let args = plan.arguments
         XCTAssertEqual(plan.executable, java)
         XCTAssertEqual(plan.workingDirectory, root)

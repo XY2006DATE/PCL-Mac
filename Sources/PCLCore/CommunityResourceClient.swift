@@ -374,7 +374,7 @@ public actor CommunityResourceClient {
     private static func envelopeObject(_ data: Data) throws -> [String: Any] {
         guard let object = try object(data)["data"] as? [String: Any] else { throw CommunityResourceError.invalidResponse("响应缺少项目数据") }; return object
     }
-    private static func publicSession(copying original: URLSession, host: String) -> URLSession {
+    static func publicSession(copying original: URLSession, host: String) -> URLSession {
         let configuration = original.configuration
         configuration.httpCookieStorage = nil; configuration.urlCredentialStorage = nil; configuration.urlCache = nil
         configuration.httpAdditionalHeaders = configuration.httpAdditionalHeaders?.filter { !["authorization", "cookie", "x-api-key"].contains(String(describing: $0.key).lowercased()) }
@@ -395,6 +395,38 @@ public actor CommunityResourceClient {
 
     private static func fetchMR(path: String, query: [URLQueryItem] = [], session: URLSession) async throws -> Data {
         try await request(host: modrinthHost, prefix: "/v2", path: path, query: query, body: nil, session: session)
+    }
+
+    /// Modrinth uses the installed file's hash as the key in both responses.
+    /// Never send local filenames, paths, account details or the JAR itself.
+    func modVersions(hashes: [String], target: (String, ModLoaderKind)? = nil) async throws -> [String: ModCatalogEntry] {
+        var body: [String: Any] = ["hashes": hashes, "algorithm": "sha512"]
+        if let (minecraft, loader) = target {
+            body["game_versions"] = [minecraft]
+            body["loaders"] = [loader.rawValue.lowercased()]
+            body["version_types"] = ["release"]
+        }
+        let data = try await Self.request(host: Self.modrinthHost, prefix: "/v2",
+            path: target == nil ? "/version_files" : "/version_files/update", query: [], body: body, session: modrinth)
+        let requested = Set(hashes)
+        var results: [String: ModCatalogEntry] = [:]
+        for (hash, raw) in try Self.object(data) where requested.contains(hash) {
+            guard let row = raw as? [String: Any], let dependencies = row["dependencies"] as? [[String: Any]],
+                  let version = try? Self.parseMRVersion(row),
+                  let file = version.primaryFile, file.sha512 != nil,
+                  (version.files.count == 1 || version.files.filter(\.primary).count == 1),
+                  file.filename.lowercased().hasSuffix(".jar"), !file.filename.hasPrefix("."),
+                  file.size > 0, file.size <= 2 * 1024 * 1024 * 1024 else { continue }
+            if target != nil {
+                guard row["version_type"] as? String == "release",
+                      (row["status"] as? String ?? "listed") == "listed" else { continue }
+            } else if file.sha512 != hash { continue }
+            let conflicts = zip(version.dependencies, dependencies).compactMap { dependency, raw in
+                raw["dependency_type"] as? String == "incompatible" ? dependency : nil
+            }
+            results[hash] = ModCatalogEntry(version: version, file: file, conflicts: conflicts)
+        }
+        return results
     }
     private static func fetchCF(path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil, session: URLSession) async throws -> Data {
         try await request(host: CurseForgeResolver.mirrorHost, prefix: "/curseforge/v1", path: path, query: query, body: body, session: session)

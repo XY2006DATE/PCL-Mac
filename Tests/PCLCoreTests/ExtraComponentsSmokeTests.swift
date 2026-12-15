@@ -6,6 +6,7 @@ final class ExtraComponentsSmokeTests: XCTestCase {
     func testDownloadModifyAndLaunchComponents() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let path = env["PCL_COMPONENTS_SMOKE_ROOT"] else { throw XCTSkip("Set isolated PCL_COMPONENTS_SMOKE_ROOT for real component download/modify/launch validation") }
+        let renderSession = env["PCL_COMPONENTS_SMOKE_RENDER"] == "1" ? try await SmokeLaunchAuthentication.signIn() : nil
         let root = URL(fileURLWithPath: path), output = root.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let service = ExtraComponentsInstaller(), vanilla = MinecraftInstaller(), loaders = ModLoaderInstaller()
@@ -62,9 +63,9 @@ final class ExtraComponentsSmokeTests: XCTestCase {
                 gameDirectory: root, profileID: liteOnlyID, javaExecutable: java8.executable, progress: { relay.emit($0) })
         }
         report["liteLoaderInstalled"] = true; try save()
-        if env["PCL_COMPONENTS_SMOKE_RENDER"] == "1" {
+        if let renderSession {
             for (id, java, expected) in [(vanillaOF, java17, "optifine"), (fabricOF, java17, "optifabric"), (liteOnlyID, java8, "liteloader")] {
-                try await render(id, root: root, java: java, expected: expected)
+                try await render(id, root: root, java: java, expected: expected, session: renderSession)
                 report[id + "Rendered"] = true; try save()
             }
         }
@@ -77,13 +78,13 @@ final class ExtraComponentsSmokeTests: XCTestCase {
             originalFabricAPI: api, originalExtras: before, newName: liteID, isolate: true,
             expectedFingerprint: fingerprint, gameDirectory: root, javaExecutable: java8.executable, progress: { relay.emit($0) })
         let combined = try MinecraftVersionMetadata.resolve(versionID: liteID, gameDirectory: root)
-        let plan = try MinecraftLauncher.makeLaunchPlan(configuration: .init(gameDirectory: root, versionID: liteID, playerName: "PCLSmoke", javaExecutable: java8.executable, memoryMB: 2048, runtimeGameDirectory: local.directory))
+        let plan = try MinecraftLauncher.makeLaunchPlan(configuration: .init(gameDirectory: root, versionID: liteID, playerName: "PCLSmoke", javaExecutable: java8.executable, memoryMB: 2048, runtimeGameDirectory: local.directory, loginMode: .offline))
         XCTAssertTrue(plan.arguments.contains("com.mumfrey.liteloader.launch.LiteLoaderTweaker"))
         XCTAssertTrue(plan.arguments.contains("optifine.OptiFineForgeTweaker"))
         XCTAssertNotNil(combined["pclOptiFine"]); XCTAssertNotNil(combined["pclLiteLoader"])
         report["existingLiteLoaderModifiedToCombineOptiFine"] = true; try save()
-        if env["PCL_COMPONENTS_SMOKE_RENDER"] == "1" {
-            try await render(liteID, root: root, java: java8, expected: "liteloader")
+        if let renderSession {
+            try await render(liteID, root: root, java: java8, expected: "liteloader", session: renderSession)
             report["combinedLiteLoaderOptiFineRendered"] = true; try save()
         }
         }
@@ -96,17 +97,18 @@ final class ExtraComponentsSmokeTests: XCTestCase {
                     gameDirectory: root, profileID: id, javaExecutable: java17.executable, progress: { relay.emit($0) })
             }
             report["forgeOptiFineInstalled"] = true; try save()
-            if env["PCL_COMPONENTS_SMOKE_RENDER"] == "1" { try await render(id, root: root, java: java17, expected: "optifine"); report["forgeOptiFineRendered"] = true; try save() }
+            if let renderSession { try await render(id, root: root, java: java17, expected: "optifine", session: renderSession); report["forgeOptiFineRendered"] = true; try save() }
         }
         print("COMPONENT_FLOW_READY \(output.appendingPathComponent("component-flow.json").path)"); fflush(stdout)
     }
 
-    private func render(_ id: String, root: URL, java: JavaRuntime, expected: String) async throws {
+    private func render(_ id: String, root: URL, java: JavaRuntime, expected: String, session: MinecraftGameSession) async throws {
         let log = root.appendingPathComponent("PCL/render-\(id).log")
         let output = try ComponentSmokeOutput(log: log)
         let launcher = MinecraftLauncher(); defer { launcher.stop() }
-        try launcher.launch(configuration: .init(gameDirectory: root, versionID: id, playerName: "PCLSmoke", javaExecutable: java.executable,
-            memoryMB: 2048, runtimeGameDirectory: root.appendingPathComponent("versions/\(id)")), onOutput: { output.append($0) }, onExit: { output.exit($0) })
+        try launcher.launch(configuration: .init(gameDirectory: root, versionID: id, playerName: "", javaExecutable: java.executable,
+            memoryMB: 2048, runtimeGameDirectory: root.appendingPathComponent("versions/\(id)"), onlineSession: session),
+            onOutput: { output.append($0) }, onExit: { output.exit($0) })
         let deadline = Date().addingTimeInterval(150)
         while Date() < deadline && !output.rendered && output.status == nil { try await Task.sleep(nanoseconds: 500_000_000) }
         // Texture creation alone precedes late OpenGL/LiteLoader initialization.

@@ -32,7 +32,7 @@ open ".build/dist.noindex/PCL Mac版.app"
 1. 在“设置”中检查 Java 和内存。支持自动检测系统及用户 JDK、Homebrew OpenJDK 和 `JAVA_HOME`，也可手动选择 Java 可执行文件。自动选择模式下，缺少合适的 Java 时可在启动提示中选择“下载 Java 并启动”，也可提前在“设置 → 启动”下载。可在设置中选择 Azul Zulu 或 Amazon Corretto 为首选下载源，失败时自动尝试另一源。启动器校验安装包的 SHA-256，并安装到当前用户的应用支持目录。
 2. 在“下载”中选择 Minecraft 和组件版本，或导入本地 `.zip` / `.mrpack` 整合包。
 3. 在“版本选择”中选择实例，在“版本设置”中调整启动参数、Java、隔离目录，管理 Mod、修改组件或导出整合包。
-4. 在启动页设置离线用户名后启动。请支持正版游戏，并在有权使用游戏的情况下游玩。
+4. 在启动页选择“正版登录”或“离线模式”，选择版本后点“启动游戏”。首次默认使用正版登录，之后会记住上次选择的方式。联机房间的创建和加入需要正版账号。
 
 - 支持原版以及 Forge、NeoForge、Fabric、Quilt、OptiFine、OptiFabric、LiteLoader、Fabric API 的下载和修改，组合受游戏与组件版本约束。
 - 支持 Modrinth、CurseForge、MultiMC / Prism、MCBBS 和完整游戏 ZIP 导入。解压、文件解析与游戏安装并行，复用通过大小及完整哈希校验的文件。
@@ -45,6 +45,41 @@ open ".build/dist.noindex/PCL Mac版.app"
 
 “设置 → 其他 → 语言与地区”可在简体中文和英文之间切换，也可单独设置下载地区。下载地区默认跟随 macOS。选择中国大陆时，启动器会暂停 Minecraft 下载入口并提供切换入口。下载地区只影响启动器检查，实际访问取决于网络。
 
+### 离线模式
+
+在启动页点“离线模式”，输入本地玩家名即可启动已安装且文件齐全的游戏。可从下拉列表切换历史玩家名，点头像设置离线皮肤，也可把 64×64 或 64×32 的 PNG 皮肤拖到离线启动页。离线身份与 Microsoft 账号分开保存，切换模式不会退出已登录的账号。不同身份的游戏内物品和进度可能不同。
+
+离线模式不请求 Microsoft 验证。下载 Java、安装游戏或已启用的 Mod 联网更新仍需要网络。如需断网启动，请先安装所需文件并关闭该实例的 Mod 自动更新。正版登录失败不会自动转为离线模式。
+
+### 用自己的 Microsoft 账号登录
+
+启动器默认使用已注册的 `PCL-MAC` 应用。玩家无需注册应用或填写 Client ID。**目前尚未确认 Mojang 已批准该应用访问 Minecraft API**，获批后将用正版账号实测完整流程。
+
+1. 在启动页选择“正版登录”，点“使用 Microsoft 登录”。启动器会自动复制一次性代码，并在系统默认浏览器打开 Microsoft 验证页。
+2. 在验证页粘贴代码，使用自己拥有 Minecraft Java 版游玩资格的个人 Microsoft 账号登录并授权。只在 Microsoft 网页上输入账号和密码。
+3. 回到启动器，等待它自动验证 Java 版游玩资格并读取玩家档案。启动页显示角色名后，选择实例并点“启动游戏”。
+
+要换账号，先点“退出登录”，再用另一个账号登录。启动器将 Microsoft 刷新令牌保存在 macOS 钥匙串中，后续启动游戏或联机时按需续期。
+
+新版导出的 `.command` 会打开 PCL Mac 并选择对应实例，按启动页当前选择的登录方式提示确认。脚本只保存实例信息，不包含账号、令牌或登录方式。升级后请从版本设置重新导出旧版脚本。
+
+### 预览正版皮肤
+
+默认启动页显示可旋转的 3D 人物。拖动人物可旋转，双击复位。未登录时可切换 Steve 和 Alex 预览，切换不会修改账号皮肤。登录后自动读取 Minecraft 玩家档案中正在使用的皮肤，支持宽臂、细臂和外层贴图。点击左侧头像可放大查看，在官网更换皮肤后可点预览下方的刷新按钮。
+
+### 检查和自动更新 Mod
+
+在“版本设置 → Mod 管理 → Mod 更新”点击“检查更新”，可逐个更新或选择“全部更新”。启动器向 Modrinth 发送本地 Mod 的 SHA-512 哈希，按当前 Minecraft 版本和加载器匹配正式版。未识别的文件、缺少已知必需依赖或存在已知冲突的更新会跳过。整合包可能锁定特定版本，更新前请确认兼容性。
+
+“启动游戏前自动更新”按实例保存，默认关闭。仅开启版本隔离的实例可以勾选，共享目录支持手动更新。更新会保留 Mod 的启用或禁用状态，旧文件保存在该游戏目录的 `PCL/mod-backups/` 中，可用“打开备份”查看。需要恢复时，先退出游戏，移走新版文件，再将对应旧文件放回 `mods/`。
+
+### 为自建发行版配置 Microsoft 应用（开发者）
+
+1. 在 [Microsoft Entra 应用注册](https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade) 选择“新注册”，名称填写 `PCL Mac`，支持的账户类型选择“仅个人 Microsoft 帐户”。设备代码登录的重定向 URI 留空。
+2. 注册后，在应用的“身份验证”设置中启用“允许公共客户端流”。在“概览”记下应用程序（客户端）ID 和目录（租户）ID。设备代码登录使用公共客户端，应用配置使用 Client ID。
+3. 打开 [Mojang Java Edition API 申请表](https://aka.ms/mce-reviewappid)，选择“New AppID for Approval”。准备应用名称、两个 ID、与 Entra 注册对应的联系邮箱、[项目网站](https://xcloudy.cn/products/mac-pcl)和用途说明。表单要求，应用必须在允许游玩前完成身份与所有权验证，该要求与服务器配置无关。参见 [Mojang 审核说明](https://help.minecraft.net/hc/es-es/articles/16254801392141-New-Java-Edition-Game-Service-API-Review-or-Application-Process)。
+4. 获批后，在 `Resources/Info.plist` 中将 `PCLMicrosoftClientID` 设为该应用的 Client ID，再构建发行包。仅在本机测试时，可在“设置 → 其他 → 调试选项 → Microsoft 应用配置”中覆盖默认值。清空并保存即可恢复发行包的默认值。
+
 ## 测试与资源验证
 
 在仓库根目录运行：
@@ -53,7 +88,7 @@ open ".build/dist.noindex/PCL Mac版.app"
 swift test
 ```
 
-常规测试使用本地夹具，覆盖离线身份、启动参数、Java 选择、安装校验、组件修改与回滚、整合包导入、缓存复用和社区依赖。真实网络下载、完整安装与图形启动测试默认跳过；启用方式见 `Tests/PCLCoreTests/*SmokeTests.swift`，应使用独立测试目录。
+常规测试使用本地夹具，覆盖正版认证、启动权限、启动参数和脚本、Java 选择、安装校验、组件修改与回滚、整合包导入、缓存复用和社区依赖。真实网络下载、完整安装与图形启动测试默认跳过；启用方式见 `Tests/PCLCoreTests/*SmokeTests.swift`，应使用独立测试目录。
 
 原始图标输入及来源固定在 [Support/IconSources](Support/IconSources/README.md)。可离线检查已提交资源：
 
@@ -68,13 +103,13 @@ python3 scripts/make-version-action-icons.py --check
 
 ## 已知限制
 
-尚未实现 Microsoft / Xbox 正版登录或 Mod 联网自动更新。联机暂不支持原版 PCL 官方节点编号；Scaffolding 按公开源码实现基础协议，Windows 实机跨启动器游玩仍待验收。离线身份不能连接要求正版验证的服务器。旧游戏版本可能需要 Intel Java 与 Rosetta，并非所有版本、加载器或整合包都已在 macOS 上验证。
+联机暂不支持原版 PCL 官方节点编号。Scaffolding 按公开源码实现基础协议，Windows 实机跨启动器游玩仍待验收。旧游戏版本可能需要 Intel Java 与 Rosetta，并非所有版本、加载器或整合包都已在 macOS 上验证。
 
 暂不支持 ZIP64、加密或分卷 ZIP、MultiMC 自定义补丁与外部启动命令。完整 ZIP 仅包含所选实例当前 macOS 运行所需文件。Windows 专属选项及尚未移植的功能保持禁用。
 
 ## 设置页面
 
-启动设置支持全局窗口尺寸、全屏、自动内存分配、启动器隐藏／最小化、自定义信息、游戏参数和垃圾收集器。版本独立设置优先；原有离线账户和 Java 配置保留。
+启动设置支持全局窗口尺寸、全屏、自动内存分配、启动器隐藏／最小化、自定义信息、游戏参数和垃圾收集器。版本独立设置优先。
 
 个性化支持背景图片（保持比例居中或填满、透明度、模糊）、单曲循环背景音乐、音量、启动自动播放及游戏运行时暂停、窗口透明度和标题文本。选择的媒体复制到应用支持目录，设置自动保存。
 
@@ -90,7 +125,7 @@ python3 scripts/make-version-action-icons.py --check
 
 ## 自动联机与 Mac / Windows 互通
 
-默认自动使用公共发现服务，无需自建服务器、填写节点或微软登录。在“联机”直接创建大厅，然后分享 `U/` 大厅码。加入者可使用 PCL Mac版，或在支持 Scaffolding 的 Windows PCL CE／HMCL／FCL 中输入大厅码。协议实现与公开源码对照完成，**尚未完成独立 Windows 设备的 Minecraft 游玩验收**，不应把本机测试当作双机兼容性结论。
+PCL Mac 版创建或加入房间前都需要登录 Microsoft 账号并通过 Java 版游玩资格验证。自动联机默认使用公共发现服务，无需自建服务器或填写节点。在“联机”创建大厅后，分享 `U/` 大厅码。加入者可使用 PCL Mac版，或在支持 Scaffolding 的 Windows PCL CE／HMCL／FCL 中输入大厅码。协议实现与公开源码对照完成，**尚未完成独立 Windows 设备的 Minecraft 游玩验收**，不应把本机测试当作双机兼容性结论。
 
 自动联机可以留空端口直接建房，Mac 版来宾先加入大厅。房主通过本启动器运行 Minecraft 并对局域网开放后，启动器尝试识别端口并为来宾生成连接地址。也可以在大厅内手动填写游戏端口，或建房时提前填写固定端口。使用 PCL CE／HMCL 的朋友可在房主共享游戏后加入。Mac 直连和原版 PCL 兼容模式仍在创建时填写端口。每个房间共享一个端口的 TCP／UDP 流量。
 

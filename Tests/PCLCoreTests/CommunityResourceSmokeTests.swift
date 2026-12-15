@@ -92,7 +92,7 @@ final class CommunityResourceSmokeTests: XCTestCase {
         }
         let imported = root.appendingPathComponent("versions/" + importedID)
         let plan = try MinecraftLauncher.makeLaunchPlan(configuration: LaunchConfiguration(gameDirectory: root, versionID: importedID,
-            playerName: "PCLResource", javaExecutable: java.executable, memoryMB: 4096, runtimeGameDirectory: imported))
+            playerName: "PCLResource", javaExecutable: java.executable, memoryMB: 4096, runtimeGameDirectory: imported, loginMode: .offline))
         XCTAssertTrue(plan.arguments.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"))
         XCTAssertFalse(plan.arguments.contains { $0.contains("${") })
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: imported.appendingPathComponent("PCL/import-report.json"))) as? [String: Any])

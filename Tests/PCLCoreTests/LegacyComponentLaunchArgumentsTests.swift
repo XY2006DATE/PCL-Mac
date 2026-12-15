@@ -11,7 +11,7 @@ final class LegacyComponentLaunchArgumentsTests: XCTestCase {
             "libraries": libraries.map { ["name": $0] },
             "minecraftArguments": "--username ${auth_player_name} --version ${version_name} " + tweaks.map { "--tweakClass " + $0 }.joined(separator: " ")]
         return try MinecraftArguments.build(metadata: metadata, configuration: .init(gameDirectory: root, versionID: "Test", playerName: "PCLSmoke",
-            javaExecutable: URL(fileURLWithPath: "/fixture/java"), memoryMB: 1024), classpath: [], nativesDirectory: root)
+            javaExecutable: URL(fileURLWithPath: "/fixture/java"), memoryMB: 1024, loginMode: .offline), classpath: [], nativesDirectory: root)
     }
     func testLiteLoaderUsesCooperativeOptiFineTweakerLast() throws {
         let args = try arguments(libraries: ["com.mumfrey:liteloader:1.12.2-SNAPSHOT"], tweaks: ["optifine.OptiFineTweaker", "com.mumfrey.liteloader.launch.LiteLoaderTweaker"])

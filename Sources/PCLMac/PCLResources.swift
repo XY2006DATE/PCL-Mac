@@ -1,6 +1,5 @@
 import AppKit
 import CoreText
-import ImageIO
 import PCLCore
 import SwiftUI
 
@@ -20,58 +19,8 @@ enum PCLResources {
         #endif
     }
 
-    /// Reads the file's own pixels, so skin regions map to texture coordinates exactly.
-    static func image(contentsOf url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
-    }
-
     static func registerFont() {
         if let url = url("Font", extension: "ttf") { CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) }
-    }
-}
-
-/// Mirrors MySkin: an 8×8 face at 48/64 size with its hat layer at 56/64 size.
-struct PCLOfflineSkin: View {
-    let playerName: String
-    var model: OfflineSkinModel = .automatic
-    var customSkinURL: URL?
-    private static let steve = load("Steve")
-    private static let alex = load("Alex")
-
-    var body: some View {
-        let skin = currentSkin
-        ZStack {
-            if let face = skin.face { Image(decorative: face, scale: 1).resizable().interpolation(.none).frame(width: 60, height: 60) }
-            if let hat = skin.hat { Image(decorative: hat, scale: 1).resizable().interpolation(.none).frame(width: 70, height: 70) }
-        }
-        .frame(width: 80, height: 80)
-        .shadow(color: ClassicTheme.blue.opacity(0.20), radius: 6)
-        .accessibilityLabel(model == .custom ? "自定义皮肤" : "离线皮肤 \(skinName)")
-    }
-
-    private var currentSkin: (face: CGImage?, hat: CGImage?) {
-        if model == .custom, let customSkinURL {
-            let loaded = Self.load(contentsOf: customSkinURL)
-            if loaded.face != nil { return loaded }
-        }
-        return skinName == "Alex" ? Self.alex : Self.steve
-    }
-
-    private var skinName: String {
-        OfflineLogin.skinName(forUUID: OfflineLogin.uuid(for: OfflineLogin.normalizedName(playerName), skinModel: model))
-    }
-
-    private static func load(_ name: String) -> (face: CGImage?, hat: CGImage?) {
-        guard let url = PCLResources.url(name, extension: "png", subdirectory: "Skins") else { return (nil, nil) }
-        return load(contentsOf: url)
-    }
-
-    private static func load(contentsOf url: URL) -> (face: CGImage?, hat: CGImage?) {
-        guard let cg = PCLResources.image(contentsOf: url) else { return (nil, nil) }
-        let scale = CGFloat(cg.width) / 64
-        return (cg.cropping(to: CGRect(x: 8 * scale, y: 8 * scale, width: 8 * scale, height: 8 * scale)),
-                cg.cropping(to: CGRect(x: 40 * scale, y: 8 * scale, width: 8 * scale, height: 8 * scale)))
     }
 }
 
@@ -82,10 +31,10 @@ struct PCLOfflineNameField: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            TextField("游戏用户名", text: $store.preferences.playerName)
+            TextField("游戏用户名", text: $store.offlineName)
                 .textFieldStyle(.plain).font(.custom("PCL English", size: 16))
                 .padding(.leading, 9).focused($focused)
-                .onSubmit { _ = store.completeOfflineLogin(reportErrors: true); focused = false }
+                .onSubmit { if store.completeOfflineLogin(reportErrors: true) { focused = false } }
                 .onKeyPress(.space) {
                     guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView, !editor.hasMarkedText() else { return .ignored }
                     let cursor = editor.selectedRange().location
@@ -98,12 +47,16 @@ struct PCLOfflineNameField: View {
             Button { showHistory.toggle() } label: {
                 PCLIcon("ChevronDown").frame(width: 10, height: 10)
                     .foregroundStyle(Color.gray).frame(width: 30, height: 33).contentShape(Rectangle())
-            }.buttonStyle(.plain).help("选择离线登录记录")
+            }.buttonStyle(.plain).help("选择离线登录记录").accessibilityLabel("选择离线登录记录")
                 .popover(isPresented: $showHistory, arrowEdge: .bottom) { history }
         }
         .frame(height: 35).background(.white, in: RoundedRectangle(cornerRadius: 3))
         .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(focused ? ClassicTheme.blue : Color.gray.opacity(0.5), lineWidth: 1) }
-        .onChange(of: focused) { old, new in if old && !new { store.completeOfflineLogin() } }
+        .onChange(of: focused) { _, focused in
+            guard !focused, !showHistory, store.loginMode == .offline,
+                  store.offlineNameHistory.first != store.offlineName else { return }
+            _ = store.completeOfflineLogin()
+        }
     }
 
     private var history: some View {
@@ -115,7 +68,7 @@ struct PCLOfflineNameField: View {
                 ForEach(store.offlineNameHistory, id: \.self) { name in
                     HStack(spacing: 0) {
                         Button { store.selectOfflineName(name); showHistory = false } label: {
-                            Text(name).font(.custom("PCL English", size: 15)).lineLimit(1)
+                            Text(verbatim: name).font(.custom("PCL English", size: 15)).lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).frame(height: 34)
                                 .contentShape(Rectangle())
                         }

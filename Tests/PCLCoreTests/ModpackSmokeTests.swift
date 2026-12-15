@@ -92,7 +92,7 @@ final class ModpackSmokeTests: XCTestCase {
         XCTAssertEqual(metadata["pclLoaderKind"] as? String, descriptor.loaderKind?.rawValue)
         XCTAssertEqual(metadata["pclLoaderVersion"] as? String, descriptor.loaderVersion)
         XCTAssertEqual(metadata["pclOriginalVersion"] as? String, descriptor.minecraftVersion)
-        let configuration = LaunchConfiguration(gameDirectory: gameDirectory, versionID: id, playerName: "PCLModpackSmoke", javaExecutable: runtime.executable, memoryMB: 2048, runtimeGameDirectory: profile)
+        var configuration = LaunchConfiguration(gameDirectory: gameDirectory, versionID: id, playerName: "PCLModpackSmoke", javaExecutable: runtime.executable, memoryMB: 2048, runtimeGameDirectory: profile, loginMode: .offline)
         let plan = try MinecraftLauncher.makeLaunchPlan(configuration: configuration)
         if descriptor.loaderKind == .fabric {
             XCTAssertTrue(plan.arguments.contains("net.fabricmc.loader.impl.launch.knot.KnotClient"))
@@ -105,6 +105,8 @@ final class ModpackSmokeTests: XCTestCase {
         print("MODPACK_VERIFIED mods=\(modCount) isolated=true root=\(gameDirectory.path) profile=\(id)")
         fflush(stdout)
         if environment["PCL_REAL_MODPACK_PREPARE_ONLY"] == "1" { return }
+        configuration.loginMode = .microsoft
+        configuration.onlineSession = try await SmokeLaunchAuthentication.signIn()
         let output = ModpackSmokeOutput(log: gameDirectory.appendingPathComponent("modpack-smoke.log"))
         let launcher = MinecraftLauncher()
         defer { launcher.stop() }

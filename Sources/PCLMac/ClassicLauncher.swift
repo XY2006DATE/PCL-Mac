@@ -117,33 +117,30 @@ private enum ClassicTopNavigationIcon: String, CaseIterable {
 struct ClassicLaunchPanel: View {
     @EnvironmentObject private var store: LauncherStore
 
+    @State private var showOfflineSkinSettings = false
+    private var account: MicrosoftAccountStore { store.microsoftAccount }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
-                accountLabel("正版", icon: "AccountPremium", scale: 1)
-                    .font(.custom("PCL English", size: 16)).foregroundStyle(ClassicTheme.blue.opacity(0.65))
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .help("正版登录暂未启用")
-                accountLabel("离线", icon: "AccountOffline", scale: 0.85)
-                    .font(.custom("PCL English", size: 16)).foregroundStyle(.white)
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .background(ClassicTheme.blue, in: Capsule())
-                    .accessibilityLabel("离线账户，当前已选择")
-            }.padding(.top, 28)
+            HStack(spacing: 10) {
+                loginButton(.microsoft, title: "正版登录", icon: "AccountPremium")
+                loginButton(.offline, title: "离线模式", icon: "AccountOffline", scale: 0.85)
+            }
+            .frame(maxWidth: 280)
+            .padding(.horizontal, 19).padding(.top, 28)
+            .disabled(!store.canSwitchLoginMode)
             Spacer(minLength: 16)
-            VStack(spacing: 0) {
-                if let warning = store.offlineNameWarning {
-                    // HintChinese uses MyHint in PageLoginLegacy; its text has no leading glyph.
-                    Text(warning).lineSpacing(3)
-                        .font(.custom("PCL English", size: 12)).foregroundStyle(Color(red: 0.74, green: 0.25, blue: 0.23))
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(red: 1, green: 0.93, blue: 0.92), in: RoundedRectangle(cornerRadius: 3))
-                        .padding(.bottom, 19)
+            Group {
+                if store.versionModState.isUpdating {
+                    VersionModUpdateProgress(state: store.versionModState)
+                } else if store.loginMode == .offline {
+                    offlineLogin.disabled(!store.canSwitchLoginMode)
+                } else {
+                    MicrosoftAccountPanel(account: account)
+                        .disabled(store.isLaunching || store.isGameRunning)
                 }
-                Button { store.page = .settings } label: { PCLOfflineSkin(playerName: store.preferences.playerName, model: store.offlineSkinModel, customSkinURL: store.hasCustomSkin ? store.customSkinURL : nil) }
-                    .buttonStyle(.plain).help("皮肤设置")
-                PCLOfflineNameField().padding(.top, 19)
-            }.padding(.horizontal, 25).padding(.bottom, 6)
+            }
+            .padding(.horizontal, 25).padding(.bottom, 6)
             Spacer(minLength: 28)
             VStack(spacing: 12) {
                 Button {
@@ -160,7 +157,9 @@ struct ClassicLaunchPanel: View {
                     .background(Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
                     .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(ClassicTheme.blue, lineWidth: 1) }
                     .contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(store.isBusy || store.scanning)
+                }
+                .buttonStyle(.plain)
+                .disabled(store.isBusy || store.scanning || (!store.canLaunchWithCurrentIdentity && store.selectedVersion != nil && !store.isGameRunning))
                 HStack(spacing: 12) {
                     outlineButton("版本选择") { store.page = .library }
                     if let version = store.selectedVersion { outlineButton("版本设置") { store.openVersionSettings(version) } }
@@ -170,11 +169,45 @@ struct ClassicLaunchPanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity).background(ClassicTheme.panel)
     }
 
-    private func accountLabel(_ title: String, icon: String, scale: CGFloat) -> some View {
-        // PageLaunchLeft / MyRadioButton: 16-point source box at the Mac UI scale.
-        HStack(spacing: 10) {
-            PCLIcon(icon).frame(width: 20, height: 20).scaleEffect(scale)
-            Text(store.text(title))
+    private func loginButton(_ mode: LauncherLoginMode, title: String, icon: String, scale: CGFloat = 1) -> some View {
+        let selected = store.loginMode == mode
+        return Button {
+            if !selected { store.selectLoginMode(mode) }
+        } label: {
+            HStack(spacing: 8) {
+                PCLIcon(icon).frame(width: 20, height: 20).scaleEffect(scale).accessibilityHidden(true)
+                Text(store.text(title)).font(.custom("PCL English", size: 16)).lineLimit(1).minimumScaleFactor(0.85)
+            }
+            .foregroundStyle(selected ? Color.white : ClassicTheme.blue)
+            .padding(.horizontal, 10).frame(maxWidth: .infinity).frame(height: 34)
+            .background(ClassicTheme.blue.opacity(selected ? 1 : 0.08), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var offlineLogin: some View {
+        VStack(spacing: 18) {
+            Button { showOfflineSkinSettings = true } label: {
+                PCLSkinAvatar(image: store.offlineSkinImage, isSlim: store.offlineSkinIsSlim)
+                    .frame(width: 72, height: 72).contentShape(Rectangle())
+                    .shadow(color: ClassicTheme.blue.opacity(0.20), radius: 6)
+            }
+            .buttonStyle(.plain).help("皮肤设置").accessibilityLabel("皮肤设置")
+            .popover(isPresented: $showOfflineSkinSettings) {
+                OfflineSkinSettings().frame(width: 398, alignment: .leading).padding(18)
+            }
+            VStack(spacing: 8) {
+                PCLOfflineNameField()
+                if let warning = store.offlineNameWarning {
+                    Text(store.text(warning)).font(.custom("PCL English", size: 12)).lineSpacing(3)
+                        .foregroundStyle(Color(red: 0.74, green: 0.25, blue: 0.23))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(red: 1, green: 0.93, blue: 0.92), in: RoundedRectangle(cornerRadius: 3))
+                }
+            }
         }
     }
 
@@ -188,6 +221,13 @@ struct ClassicLaunchPanel: View {
     private var launchSubtitle: String {
         if let version = store.installingID { return "正在安装 \(version) · \(Int((store.installProgress?.fraction ?? 0) * 100))%" }
         if store.scanning { return "正在加载中，请稍候" }
+        if !store.isGameRunning && store.selectedVersion != nil {
+            if store.loginMode == .microsoft && account.isRefreshing { return "正在续期正版会话" }
+            if !store.canLaunchWithCurrentIdentity {
+                if store.loginMode == .microsoft { return "请先登录正版账号" }
+                return store.offlineName.isEmpty ? "请输入游戏用户名" : "请检查游戏用户名"
+            }
+        }
         return store.selectedVersion?.id ?? "未找到可用的游戏版本"
     }
 
@@ -199,6 +239,104 @@ struct ClassicLaunchPanel: View {
                 .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Color.gray.opacity(0.85), lineWidth: 1) }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+private struct MicrosoftAccountPanel: View {
+    @ObservedObject var account: MicrosoftAccountStore
+    @State private var showSkin = false
+
+    var body: some View {
+        VStack(spacing: 14) {
+            switch account.signInPhase {
+            case .idle:
+                if let name = account.profileName {
+                    player(name)
+                } else if account.isConfigured {
+                    Button(action: account.signIn) {
+                        Label("使用 Microsoft 登录", systemImage: "arrow.up.forward.square")
+                            .frame(minWidth: 175, minHeight: 40)
+                    }
+                    .buttonStyle(PCLActionStyle(highlight: true))
+                    Text("登录码将自动复制。\n请在微软网页粘贴并登录自己的账号。")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("此版本未配置 Microsoft 登录，请联系启动器开发者。")
+                        .foregroundStyle(.secondary)
+                }
+            case .requestingCode:
+                ProgressView("正在请求登录代码…").controlSize(.small)
+            case .waitingForPlayer(let code):
+                verification(code)
+            case .verifyingMinecraft:
+                ProgressView("正在验证 Minecraft Java 版游玩资格…").controlSize(.small)
+            }
+            if account.isSigningIn {
+                Button("取消登录", action: account.cancelSignIn)
+                    .buttonStyle(.plain).foregroundStyle(Color.pclBlue)
+            }
+            if let error = account.errorMessage {
+                Text(LocalizedStringKey(error)).font(.system(size: 12)).foregroundStyle(.red)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .font(.custom("PCL English", size: 13))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private func player(_ name: String) -> some View {
+        Button { showSkin = true } label: {
+            PCLSkinAvatar(image: account.skinImage, isSlim: account.skinIsSlim)
+                .frame(width: 64, height: 64)
+                .overlay(alignment: .bottomTrailing) {
+                    if account.hasVerifiedSession {
+                        Image(systemName: "checkmark.circle.fill")
+                            .symbolRenderingMode(.palette).foregroundStyle(.white, Color.pclBlue)
+                            .font(.system(size: 18)).background(.white, in: Circle())
+                    }
+                }
+        }.buttonStyle(.plain).help("查看 3D 皮肤").accessibilityLabel("查看 3D 皮肤")
+        .sheet(isPresented: $showSkin) {
+            VStack(spacing: 12) {
+                PlayerSkinPreview(account: account, enlarged: true)
+                Button("关闭") { showSkin = false }.buttonStyle(PCLActionStyle()).keyboardShortcut(.cancelAction)
+            }.padding(20).frame(width: 370).background(ClassicTheme.background)
+        }
+        Text(verbatim: name).font(.custom("PCL English", size: 19)).textSelection(.enabled)
+        if account.isRefreshing {
+            ProgressView("正在续期正版会话").controlSize(.small)
+        } else if account.hasVerifiedSession {
+            Text("已验证 Minecraft Java 版游玩资格").foregroundStyle(.secondary)
+        } else {
+            Text("启动游戏或联机前会重新验证账号。").foregroundStyle(.secondary)
+        }
+        Button("退出登录", action: account.signOut).buttonStyle(PCLActionStyle()).disabled(account.isRefreshing)
+    }
+
+    @ViewBuilder private func verification(_ code: MicrosoftDeviceCode) -> some View {
+        if account.copiedCode {
+            Text("代码已复制，请在微软网页粘贴并登录。")
+        } else {
+            Text("请在微软网页输入以下代码并登录。")
+        }
+        Text(verbatim: code.userCode)
+            .font(.system(size: 24, weight: .semibold, design: .monospaced))
+            .textSelection(.enabled)
+        if account.errorMessage != nil {
+            Text(verbatim: code.verificationURL.absoluteString)
+                .font(.system(size: 12)).textSelection(.enabled)
+        }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { actions }.fixedSize(horizontal: true, vertical: false)
+            VStack(spacing: 8) { actions }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("复制代码", action: account.copyCode).buttonStyle(PCLActionStyle())
+        Button("重新打开网页", action: account.openVerificationPage)
+            .buttonStyle(PCLActionStyle(highlight: true))
     }
 }
 

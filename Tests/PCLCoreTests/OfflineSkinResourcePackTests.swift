@@ -146,10 +146,30 @@ final class OfflineSkinResourcePackTests: XCTestCase {
         func configuration(model: OfflineSkinModel, skinURL: URL?) -> LaunchConfiguration {
             LaunchConfiguration(gameDirectory: directory, versionID: "1.20.4", playerName: "Steve",
                                 javaExecutable: URL(fileURLWithPath: "/usr/bin/false"), memoryMB: 1024,
-                                offlineSkinModel: model, customSkinURL: skinURL, customSkinIsSlim: false)
+                                offlineSkinModel: model, customSkinURL: skinURL, customSkinIsSlim: false, loginMode: .offline)
         }
         try OfflineSkinResourcePack.synchronize(configuration: configuration(model: .custom, skinURL: skin),
                                                 metadata: ["id": "1.20.4"], runtimeDirectory: directory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pack.path))
+
+        var customized = configuration(model: .custom, skinURL: skin)
+        customized.loginMode = .microsoft
+        XCTAssertThrowsError(try OfflineSkinResourcePack.synchronize(configuration: customized, metadata: ["id": "1.20.4"],
+                                                                    runtimeDirectory: directory))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pack.path))
+        customized.onlineSession = MinecraftGameSession(playerName: "JavaPlayer", profileID: "00112233445566778899aabbccddeeff",
+                                                        accessToken: "test-token", expiresAt: .distantFuture)
+        try OfflineSkinResourcePack.synchronize(configuration: customized, metadata: ["id": "1.20.4"], runtimeDirectory: directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pack.path))
+        let options = directory.appendingPathComponent("options.txt")
+        XCTAssertFalse(try String(contentsOf: options, encoding: .utf8).contains(OfflineSkinResourcePack.packFileName))
+
+        customized.loginMode = .offline
+        XCTAssertThrowsError(try OfflineSkinResourcePack.synchronize(configuration: customized, metadata: ["id": "1.20.4"],
+                                                                    runtimeDirectory: directory))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pack.path))
+        customized.onlineSession = nil
+        try OfflineSkinResourcePack.synchronize(configuration: customized, metadata: ["id": "1.20.4"], runtimeDirectory: directory)
         XCTAssertTrue(FileManager.default.fileExists(atPath: pack.path))
 
         try OfflineSkinResourcePack.synchronize(configuration: configuration(model: .steve, skinURL: skin),

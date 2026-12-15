@@ -7,7 +7,7 @@ import Darwin
 /// Explicitly opted-in validation of the user's Utopia archive. The ordinary
 /// suite does not download mods, change preferences, or open Minecraft.
 final class UtopiaSmokeTests: XCTestCase {
-    func testUtopiaImportAndOfflineRenderer() async throws {
+    func testUtopiaImportAndAuthenticatedRenderer() async throws {
         let environment = ProcessInfo.processInfo.environment
         guard let archivePath = environment["PCL_UTOPIA_ARCHIVE"], !archivePath.isEmpty,
               let gamePath = environment["PCL_UTOPIA_GAME_DIR"], !gamePath.isEmpty else {
@@ -122,8 +122,8 @@ final class UtopiaSmokeTests: XCTestCase {
             let attributes = try fm.attributesOfItem(atPath: file.path)
             try Self.require((attributes[.size] as? NSNumber)?.int64Value == size, "Missing/truncated asset: \(name)")
         }
-        let configuration = LaunchConfiguration(gameDirectory: gameDirectory, versionID: id, playerName: "PCLUtopiaSmoke",
-            javaExecutable: java.executable, memoryMB: 8192, width: 1100, height: 700, runtimeGameDirectory: profile)
+        var configuration = LaunchConfiguration(gameDirectory: gameDirectory, versionID: id, playerName: "PCLUtopiaSmoke",
+            javaExecutable: java.executable, memoryMB: 8192, width: 1100, height: 700, runtimeGameDirectory: profile, loginMode: .offline)
         let lateGames = try Self.runningGamePIDs(profile: profile)
         if !lateGames.isEmpty {
             throw XCTSkip("The user started this profile during validation (PID \(lateGames.map(String.init).joined(separator: ","))); native files and the running game are retained.")
@@ -140,6 +140,8 @@ final class UtopiaSmokeTests: XCTestCase {
             Self.marker("PREPARE_ONLY_COMPLETE", "Import and file validation completed; game was not launched")
             return
         }
+        configuration.loginMode = .microsoft
+        configuration.onlineSession = try await SmokeLaunchAuthentication.signIn()
 
         let log = try MinecraftVersionMetadata.safeFile(relativePath: "PCL/utopia-smoke-game.log", under: profile)
         let output = try UtopiaGameOutput(log: log)

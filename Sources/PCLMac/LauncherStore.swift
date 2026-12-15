@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import AVFoundation
 import Foundation
+import ImageIO
 import PCLCore
 import UniformTypeIdentifiers
 
@@ -41,7 +42,6 @@ enum VersionSettingsTab: String, CaseIterable {
 struct LauncherPreferences: Codable {
     var gamePath: String = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("PCL-SwiftUI/minecraft").path
-    var playerName = ""
     var javaPath = ""
     var javaDownloadSource: JavaInstaller.Source?
     var interfaceLanguage: InterfaceLanguage?
@@ -90,6 +90,15 @@ struct LauncherPreferences: Codable {
     @Published var versionSettingsTargetID: String?
     @Published var versionSettingsTab: VersionSettingsTab = .overview
     let multiplayerState = MultiplayerState()
+    let microsoftAccount: MicrosoftAccountStore
+    @Published private(set) var loginMode: LauncherLoginMode
+    @Published var offlineName: String
+    @Published private(set) var offlineNameHistory: [String]
+    @Published var offlineSkinModel: OfflineSkinModel {
+        didSet { defaults.set(offlineSkinModel.rawValue, forKey: Self.offlineSkinKey) }
+    }
+    let customSkinURL: URL
+    @Published private var customSkinImage: CGImage?
     let versionModState = VersionModState()
     let versionExportState = VersionExportState()
     let versionModifyState = VersionModifyState()
@@ -106,17 +115,6 @@ struct LauncherPreferences: Codable {
     var originalVersionIDs: [String: String] = [:]
     var hydratingVersionSettings = false
     var versionSettingsReturnPage: LauncherPage = .launch
-    @Published private(set) var offlineNameHistory: [String] = []
-    @Published var offlineSkinModel: OfflineSkinModel = .automatic {
-        didSet { defaults.set(offlineSkinModel.rawValue, forKey: Self.offlineSkinKey) }
-    }
-    /// Derived from the imported skin's arm width, never chosen by hand.
-    @Published private(set) var customSkinIsSlim = false
-    var customSkinURL: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PCL-SwiftUI/CustomSkin.png")
-    }
-    var hasCustomSkin: Bool { FileManager.default.fileExists(atPath: customSkinURL.path) }
 
     let installer = MinecraftInstaller()
     lazy var modLoaderInstaller = ModLoaderInstaller(vanillaInstaller: installer)
@@ -128,29 +126,57 @@ struct LauncherPreferences: Codable {
     private let launcher = MinecraftLauncher()
     var installTask: Task<Void, Never>?
     var installOperation: UUID?
-    private let defaults = UserDefaults.standard
-    private static let preferencesKey = "PCLSwiftUI.preferences.v1"
-    private static let offlineHistoryKey = "PCLSwiftUI.offlineNameHistory.v1"
-    private static let offlineSkinKey = "PCLSwiftUI.offlineSkinModel.v1"
-    private var didRestoreOfflineLogin = false
+    private let defaults: UserDefaults
+    // Keep identities separate from portable settings and from the older, offline-only app.
+    private static let preferencesKey = "PCLSwiftUI.preferences.v2"
+    private static let loginModeKey = "PCLSwiftUI.loginMode.v1"
+    private static let offlineHistoryKey = "PCLSwiftUI.offlineNameHistory.v2"
+    private static let offlineSkinKey = "PCLSwiftUI.offlineSkinModel.v2"
+    private var pendingVersionLaunch: VersionLaunchRequest?
     private var requestedGameStop = false
 
-    init() {
-        if let data = UserDefaults.standard.data(forKey: Self.preferencesKey),
+    init(defaults: UserDefaults = .standard, microsoftAccount: MicrosoftAccountStore? = nil,
+         customSkinURL: URL? = nil) {
+        self.defaults = defaults
+        let mode = defaults.string(forKey: Self.loginModeKey).flatMap(LauncherLoginMode.init(rawValue:)) ?? .microsoft
+        self.loginMode = mode
+        self.microsoftAccount = microsoftAccount ?? MicrosoftAccountStore(defaults: defaults, restoreAtStartup: mode == .microsoft)
+        let legacyData = defaults.data(forKey: "PCLSwiftUI.preferences.v1")
+        if let data = defaults.data(forKey: Self.preferencesKey) ?? legacyData,
            let saved = try? JSONDecoder().decode(LauncherPreferences.self, from: data) {
             preferences = saved
         } else { preferences = LauncherPreferences() }
-        offlineNameHistory = defaults.stringArray(forKey: Self.offlineHistoryKey) ?? []
-        offlineSkinModel = OfflineSkinModel(rawValue: defaults.string(forKey: Self.offlineSkinKey) ?? "") ?? .automatic
-        if offlineSkinModel == .custom && !hasCustomSkin {
-            offlineSkinModel = .automatic
-            defaults.set(offlineSkinModel.rawValue, forKey: Self.offlineSkinKey)
-        }
-        if hasCustomSkin { customSkinIsSlim = OfflineSkinResourcePack.isSlim(skinAt: customSkinURL) }
-        if let mostRecent = offlineNameHistory.first { preferences.playerName = mostRecent }
+        struct LegacyProfile: Decodable { let playerName: String }
+        let legacyName = legacyData.flatMap { try? JSONDecoder().decode(LegacyProfile.self, from: $0).playerName }
+        let history = defaults.stringArray(forKey: Self.offlineHistoryKey)
+            ?? defaults.stringArray(forKey: "PCLSwiftUI.offlineNameHistory.v1")
+            ?? [legacyName].compactMap { $0 }.filter { !$0.isEmpty }
+        offlineNameHistory = history
+        offlineName = history.first ?? ""
+        let skinURL = customSkinURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("PCL-SwiftUI/CustomSkin.png")
+        self.customSkinURL = skinURL
+        let image = Self.readOfflineSkin(at: skinURL)
+        customSkinImage = image
+        let savedSkin = defaults.string(forKey: Self.offlineSkinKey) ?? defaults.string(forKey: "PCLSwiftUI.offlineSkinModel.v1")
+        let model = savedSkin.flatMap(OfflineSkinModel.init(rawValue:)) ?? .automatic
+        offlineSkinModel = model == .custom && image == nil ? .automatic : model
         for publisher in [versionModState.objectWillChange, versionExportState.objectWillChange, versionModifyState.objectWillChange] {
             publisher.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &versionStateSubscriptions)
         }
+        multiplayerState.$phase.dropFirst()
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &versionStateSubscriptions)
+        self.microsoftAccount.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &versionStateSubscriptions)
+        self.microsoftAccount.$profileName
+            .sink { [weak self] name in
+                guard let self else { return }
+                if name == nil, multiplayerState.isActive { multiplayerState.stop() }
+                if name != nil, statusMessage == "请先登录 Microsoft 正版账号" { statusMessage = "准备就绪" }
+            }
+            .store(in: &versionStateSubscriptions)
     }
 
     var gameDirectory: URL { URL(fileURLWithPath: preferences.gamePath, isDirectory: true) }
@@ -183,51 +209,11 @@ struct LauncherPreferences: Codable {
     var isBusy: Bool { installingID != nil || isLaunching || preparingInstall || versionModState.mutating || versionExportState.isExporting }
     var memoryLimit: Int { max(1024, Int(ProcessInfo.processInfo.physicalMemory / 1024 / 1024) - 2048) }
     var memoryLabel: String { String(format: "%.1f GB", Double(preferences.memoryMB) / 1024) }
-    var offlineNameWarning: String? {
-        let name = preferences.playerName
-        return name.range(of: #"^[0-9A-Za-z_]*$"#, options: .regularExpression) == nil
-            ? "玩家名如果包含英文、数字、下划线以外的内容，可能会无法进入 Minecraft 1.18 以后的世界！" : nil
-    }
-
     func start() async {
         applyPersonalization()
         refreshHomepage()
         if globalSettings.musicAuto && !globalSettings.musicPath.isEmpty { playMusic() }
         await refreshLocal()
-        if !didRestoreOfflineLogin {
-            didRestoreOfflineLogin = true
-            completeOfflineLogin()
-        }
-    }
-
-    /// The original offline loader validates locally and remembers a successful name; no
-    /// password, network request, or separate login button is involved.
-    @discardableResult func completeOfflineLogin(reportErrors: Bool = false) -> Bool {
-        do {
-            let name = try OfflineLogin.validateName(preferences.playerName, versionID: selectedVersion.map { remoteVersionID(for: $0) })
-            offlineNameHistory.removeAll { $0 == name }
-            offlineNameHistory.insert(name, at: 0)
-            preferences.playerName = name
-            persistOfflineHistory()
-            return true
-        } catch {
-            if reportErrors { errorMessage = error.localizedDescription }
-            return false
-        }
-    }
-
-    func selectOfflineName(_ name: String) { preferences.playerName = name }
-
-    func deleteOfflineName(_ name: String) {
-        offlineNameHistory.removeAll { $0 == name }
-        // Matches the original delete action, including deleting an unselected history row.
-        preferences.playerName = offlineNameHistory.first ?? ""
-        persistOfflineHistory()
-    }
-
-    private func persistOfflineHistory() {
-        defaults.set(offlineNameHistory, forKey: Self.offlineHistoryKey)
-        savePreferences()
     }
 
     func refreshLocal() async {
@@ -271,6 +257,7 @@ struct LauncherPreferences: Codable {
         if selectedVersion == nil { preferences.selectedVersion = installedVersions.first(where: { profileSettings(for: $0).category != "hidden" })?.id ?? "" }
         for warning in result.4 { appendLog(warning) }
         scanning = false
+        openPendingVersionLaunch()
     }
 
     func fetchManifest() async {
@@ -353,11 +340,61 @@ struct LauncherPreferences: Codable {
         }
     }
 
+    func requestVersionLaunch(_ request: VersionLaunchRequest) {
+        guard !isBusy, !isGameRunning, !showLaunchConsent else {
+            errorMessage = "请先结束当前游戏或启动任务，再打开启动脚本。"
+            return
+        }
+        guard request.gameDirectory.standardizedFileURL.path == gameDirectory.standardizedFileURL.path else {
+            errorMessage = "启动脚本对应的 Minecraft 文件夹与当前设置不同，请切换到对应文件夹后重试。"
+            return
+        }
+        pendingVersionLaunch = request
+        page = .launch
+        if !scanning { Task { await refreshLocal() } }
+    }
+
+    private func openPendingVersionLaunch() {
+        guard let request = pendingVersionLaunch else { return }
+        pendingVersionLaunch = nil
+        guard !isBusy, !isGameRunning, !showLaunchConsent else {
+            errorMessage = "请先结束当前游戏或启动任务，再打开启动脚本。"
+            return
+        }
+        guard request.gameDirectory.standardizedFileURL.path == gameDirectory.standardizedFileURL.path,
+              installedVersions.contains(where: { $0.id == request.versionID }) else {
+            errorMessage = "当前 Minecraft 文件夹中找不到启动脚本对应的版本，请从版本设置重新导出。"
+            return
+        }
+        preferences.selectedVersion = request.versionID
+        page = .launch
+        requestLaunch()
+    }
+
+    private func requireMinecraftAccount() -> Bool {
+        guard loginMode == .microsoft else {
+            errorMessage = "创建或加入联机房间前，请在启动页切换到正版登录。"
+            return false
+        }
+        guard microsoftAccount.isSignedIn else {
+            page = .launch
+            statusMessage = "请先登录 Microsoft 正版账号"
+            return false
+        }
+        return true
+    }
+
+    private func requireLaunchIdentity() -> Bool {
+        switch loginMode {
+        case .microsoft: return requireMinecraftAccount() && !microsoftAccount.isRefreshing
+        case .offline: return completeOfflineLogin(reportErrors: true)
+        }
+    }
+
     func requestLaunch() {
-        guard !isBusy, !isGameRunning else { return }
+        guard !isBusy, !isGameRunning, !showLaunchConsent else { return }
         guard let version = selectedVersion else { page = .downloads; return }
-        do { preferences.playerName = try OfflineLogin.validateName(preferences.playerName, versionID: remoteVersionID(for: version)) }
-        catch { errorMessage = error.localizedDescription; return }
+        guard requireLaunchIdentity() else { return }
         launchNeedsJava = false
         do { _ = try launchConfiguration(for: version) }
         catch LauncherError.invalidJava(_) where usesAutomaticJava(for: version) { launchNeedsJava = true }
@@ -367,26 +404,37 @@ struct LauncherPreferences: Codable {
 
     func launchGame() {
         showLaunchConsent = false
-        guard let version = selectedVersion, !isBusy, !isGameRunning else { return }
+        guard let version = selectedVersion, !isBusy, !isGameRunning, requireLaunchIdentity() else { return }
         if launchNeedsJava {
             launchNeedsJava = false
             installJava(thenLaunch: version)
             return
         }
-        guard completeOfflineLogin(reportErrors: true) else { return }
-        let configuration: LaunchConfiguration
-        do { configuration = try launchConfiguration(for: version) }
+        let preflight: LaunchConfiguration
+        do { preflight = try launchConfiguration(for: version) }
         catch { report(error); return }
         isLaunching = true
         requestedGameStop = false
         hasRenderedGame = false
-        statusMessage = "正在准备游戏"
-        appendLog("准备启动 \(version.id)，Java \(configuration.javaMajorVersion ?? version.requiredJava)，内存 \(configuration.memoryMB) MB，游戏目录：\(configuration.runtimeGameDirectory?.path ?? gameDirectory.path)。")
+        statusMessage = preflight.loginMode == .microsoft ? "正在检查正版会话" : "正在准备游戏"
         let state = self
         Task {
+            defer { isLaunching = false }
             do {
+                var configuration = preflight
+                if configuration.loginMode == .microsoft {
+                    configuration.onlineSession = try await microsoftAccount.gameSession()
+                }
+                try await updateModsBeforeLaunch(for: version)
+                // A long batch of downloads can outlast the initial session.
+                if let session = configuration.onlineSession, session.expiresAt.timeIntervalSinceNow <= 60 {
+                    configuration.onlineSession = try await microsoftAccount.gameSession()
+                }
+                let readyConfiguration = configuration
+                statusMessage = "正在准备游戏"
+                appendLog("准备启动 \(version.id)，Java \(configuration.javaMajorVersion ?? version.requiredJava)，内存 \(configuration.memoryMB) MB，游戏目录：\(configuration.runtimeGameDirectory?.path ?? gameDirectory.path)。")
                 try await Task.detached(priority: .userInitiated) { [launcher, state] in
-                    try launcher.launch(configuration: configuration, onOutput: { output in
+                    try launcher.launch(configuration: readyConfiguration, onOutput: { output in
                         Task { @MainActor in
                             state.appendLog(output)
                             state.multiplayerState.observeGameOutput(output)
@@ -410,14 +458,36 @@ struct LauncherPreferences: Codable {
                 isGameRunning = launcher.isRunning
                 if isGameRunning { applyGameVisibility(started: true) }
                 statusMessage = isGameRunning ? "游戏运行中" : "游戏已退出"
+            } catch is CancellationError {
+                statusMessage = "已取消启动"
             } catch { report(error) }
-            isLaunching = false
         }
     }
 
     func stopGame() { requestedGameStop = true; launcher.stop(); appendLog("已发送停止游戏请求。") }
 
-    func prepareToQuit() { multiplayerState.stop(); installTask?.cancel(); cancelVersionExport(); launcher.stop() }
+    func connectToMultiplayerRoom(asHost: Bool) {
+        guard !multiplayerState.isActive, !microsoftAccount.isRefreshing, !isLaunching, requireMinecraftAccount() else { return }
+        Task {
+            do {
+                let session = try await microsoftAccount.gameSession()
+                guard page == .multiplayer, loginMode == .microsoft else { return }
+                if asHost { multiplayerState.create(session: session) }
+                else { multiplayerState.join(session: session) }
+            } catch is CancellationError {
+                return
+            } catch { report(error) }
+        }
+    }
+
+    func prepareToQuit() {
+        microsoftAccount.cancelPendingRequests()
+        cancelVersionModUpdates()
+        multiplayerState.stop()
+        installTask?.cancel()
+        cancelVersionExport()
+        launcher.stop()
+    }
 
     func chooseGameDirectory() {
         guard !isBusy, !isGameRunning else { return }
@@ -442,9 +512,13 @@ struct LauncherPreferences: Codable {
         let major = target?.requiredJava ?? 21
         let architecture = target?.requiredJavaArchitecture ?? InstallPlatform.architecture
         let directory = gameDirectory
+        let mode = loginMode
+        let profileName = mode == .offline ? offlineName : microsoftAccount.profileName
         runModdedInstallation(profileID: "Java \(major)", directory: directory, summary: "安装 Java",
             selectVersionOnSuccess: false, successPage: version == nil ? .settings : .launch, onSuccess: { [self] in
-                if let version, selectedVersion?.id == version.id, gameDirectory == directory { launchGame() }
+                guard let version, selectedVersion?.id == version.id, gameDirectory == directory,
+                      loginMode == mode, (mode == .offline ? offlineName : microsoftAccount.profileName) == profileName else { return }
+                launchGame()
             }) { [self] progress in
                 _ = try await installJavaRuntime(major: major, architecture: architecture, progress: progress)
             }
@@ -477,29 +551,6 @@ struct LauncherPreferences: Codable {
         }
     }
 
-    func chooseCustomSkin() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true; panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.png]
-        panel.message = "选择 64×64 或 64×32 的 PNG 皮肤文件"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        importCustomSkin(from: url)
-    }
-
-    func importCustomSkin(from url: URL) {
-        do {
-            try OfflineSkinResourcePack.installSkin(from: url, to: customSkinURL)
-            customSkinIsSlim = OfflineSkinResourcePack.isSlim(skinAt: customSkinURL)
-            offlineSkinModel = .custom
-            appendLog("已导入自定义皮肤：\(url.lastPathComponent)（\(customSkinIsSlim ? "细臂" : "宽臂")）")
-        } catch { errorMessage = error.localizedDescription }
-    }
-
-    func clearCustomSkin() {
-        if hasCustomSkin { try? FileManager.default.removeItem(at: customSkinURL) }
-        if offlineSkinModel == .custom { offlineSkinModel = .automatic }
-    }
-
     func revealGameDirectory() {
         do { try FileManager.default.createDirectory(at: gameDirectory, withIntermediateDirectories: true)
             NSWorkspace.shared.open(gameDirectory)
@@ -529,10 +580,130 @@ struct LauncherPreferences: Codable {
         appendLog("错误：\(error.localizedDescription)")
     }
     private func savePreferences() {
-        var saved = preferences
-        // A half-entered name is not a successful offline login. Restore the most recent
-        // completed name on the next run, as LoginLegacyName does in the original project.
-        saved.playerName = offlineNameHistory.first ?? ""
-        if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: Self.preferencesKey) }
+        if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: Self.preferencesKey) }
+    }
+}
+
+@MainActor extension LauncherStore {
+    var canSwitchLoginMode: Bool {
+        !isBusy && !isGameRunning && !showLaunchConsent && !multiplayerState.isActive && !microsoftAccount.isRefreshing
+    }
+
+    var canLaunchWithCurrentIdentity: Bool {
+        switch loginMode {
+        case .microsoft: return microsoftAccount.isSignedIn && !microsoftAccount.isRefreshing
+        case .offline: return (try? validatedOfflineName()) != nil
+        }
+    }
+
+    func selectLoginMode(_ mode: LauncherLoginMode) {
+        guard canSwitchLoginMode, mode != loginMode else { return }
+        if mode == .offline {
+            // A pending device code belongs only to this sign-in. Keep saved accounts intact.
+            microsoftAccount.cancelSignIn()
+        } else {
+            completeOfflineLogin()
+            microsoftAccount.restoreCredential()
+        }
+        loginMode = mode
+        defaults.set(mode.rawValue, forKey: Self.loginModeKey)
+        if statusMessage == "请先登录 Microsoft 正版账号" { statusMessage = "准备就绪" }
+    }
+
+    private func validatedOfflineName() throws -> String {
+        try OfflineLogin.validateName(offlineName, versionID: selectedVersion.map { remoteVersionID(for: $0) })
+    }
+
+    var offlineNameWarning: String? {
+        guard !offlineName.isEmpty else { return nil }
+        do {
+            let name = try validatedOfflineName()
+            return name.range(of: #"^[0-9A-Za-z_]+$"#, options: .regularExpression) == nil
+                ? "玩家名如果包含英文、数字、下划线以外的内容，可能会无法进入 Minecraft 1.18 以后的世界！" : nil
+        } catch { return error.localizedDescription }
+    }
+
+    @discardableResult
+    func completeOfflineLogin(reportErrors: Bool = false) -> Bool {
+        guard loginMode == .offline else { return false }
+        do {
+            let name = try validatedOfflineName()
+            if offlineName != name { offlineName = name }
+            if offlineNameHistory.first != name {
+                offlineNameHistory.removeAll { $0 == name }
+                offlineNameHistory.insert(name, at: 0)
+                defaults.set(offlineNameHistory, forKey: Self.offlineHistoryKey)
+            }
+            return true
+        } catch {
+            if reportErrors { errorMessage = error.localizedDescription }
+            return false
+        }
+    }
+
+    func selectOfflineName(_ name: String) {
+        guard loginMode == .offline, canSwitchLoginMode else { return }
+        offlineName = name
+        completeOfflineLogin()
+    }
+
+    func deleteOfflineName(_ name: String) {
+        guard loginMode == .offline, canSwitchLoginMode else { return }
+        offlineNameHistory.removeAll { $0 == name }
+        if OfflineLogin.normalizedName(offlineName) == name { offlineName = offlineNameHistory.first ?? "" }
+        defaults.set(offlineNameHistory, forKey: Self.offlineHistoryKey)
+    }
+
+    var hasCustomSkin: Bool { customSkinImage != nil }
+    var customSkinIsSlim: Bool { customSkinImage.map(OfflineSkinResourcePack.isSlim(skin:)) ?? false }
+    var effectiveOfflineModel: OfflineSkinModel { offlineSkinModel == .custom && !hasCustomSkin ? .automatic : offlineSkinModel }
+    var offlineSkinImage: CGImage? { effectiveOfflineModel == .custom ? customSkinImage : nil }
+    var offlineSkinIsSlim: Bool {
+        switch effectiveOfflineModel {
+        case .automatic: return OfflineLogin.skinName(forUUID: OfflineLogin.uuid(for: OfflineLogin.normalizedName(offlineName))) == "Alex"
+        case .alex: return true
+        case .steve: return false
+        case .custom: return customSkinIsSlim
+        }
+    }
+
+    private static func readOfflineSkin(at url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              CGImageSourceGetType(source) as String? == "public.png",
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyPixelWidth] as? Int == 64,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height == 64 || height == 32 else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    func chooseCustomSkin() {
+        guard canSwitchLoginMode else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.png]
+        panel.message = text("选择 64×64 或 64×32 的 PNG 皮肤文件")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importCustomSkin(from: url)
+    }
+
+    func importCustomSkin(from url: URL) {
+        guard canSwitchLoginMode else { return }
+        do {
+            _ = try OfflineSkinResourcePack.installSkin(from: url, to: customSkinURL)
+            customSkinImage = Self.readOfflineSkin(at: customSkinURL)
+            offlineSkinModel = .custom
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func clearCustomSkin() {
+        guard canSwitchLoginMode else { return }
+        do {
+            if FileManager.default.fileExists(atPath: customSkinURL.path) {
+                try FileManager.default.removeItem(at: customSkinURL)
+            }
+            customSkinImage = nil
+            if offlineSkinModel == .custom { offlineSkinModel = .automatic }
+        } catch { errorMessage = error.localizedDescription }
     }
 }

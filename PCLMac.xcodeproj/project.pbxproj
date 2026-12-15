@@ -10,6 +10,7 @@
 		0100531F73B2C2A75C04F49C /* InstanceNavigation in Resources */ = {isa = PBXBuildFile; fileRef = EC59394A96C7C7F5A79B8EED /* InstanceNavigation */; };
 		02FDA139F5FF7060EBAFFE67 /* GlobalSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B586E5672ACE287702E48536 /* GlobalSettingsView.swift */; };
 		0A0D69234B82413C9F9F61BA /* Anvil.png in Resources */ = {isa = PBXBuildFile; fileRef = E48F314DFC5902D68FB0D2A0 /* Anvil.png */; };
+		144317C1537CD48CB91F0DAC /* MicrosoftAccountStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3944799C8A7EBF67A5E8213 /* MicrosoftAccountStore.swift */; };
 		147860DDDFAC48EC2056B3D9 /* VersionSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 227279B87BE6AD0F75902ED4 /* VersionSettingsView.swift */; };
 		151D7FD6DF224A718F9FB101 /* PCLMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14E9C1AEC56652D249A094EB /* PCLMacApp.swift */; };
 		17B0C43A6EB514CC48573139 /* VersionExportStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29BDF24CA90BD2E59768B280 /* VersionExportStore.swift */; };
@@ -125,6 +126,7 @@
 		E48F314DFC5902D68FB0D2A0 /* Anvil.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = Anvil.png; sourceTree = "<group>"; };
 		E73016E447A040B2165562FE /* PCLSourceIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCLSourceIcons.swift; sourceTree = "<group>"; };
 		EC59394A96C7C7F5A79B8EED /* InstanceNavigation */ = {isa = PBXFileReference; lastKnownFileType = folder; name = InstanceNavigation; path = Resources/InstanceNavigation; sourceTree = SOURCE_ROOT; };
+		F3944799C8A7EBF67A5E8213 /* MicrosoftAccountStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrosoftAccountStore.swift; sourceTree = "<group>"; };
 		F3EE33379FFECE0F20AC6AD4 /* RedstoneLampOn.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = RedstoneLampOn.png; sourceTree = "<group>"; };
 		F521AB55E4DAA337F02D66B7 /* PCLSkinModelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCLSkinModelView.swift; sourceTree = "<group>"; };
 		F6788752924320A9E7714317 /* PCLComboBox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PCLComboBox.swift; sourceTree = "<group>"; };
@@ -165,6 +167,7 @@
 				C1CF70333E99F072E1DCE0EA /* LauncherLocalization.swift */,
 				48F106AA5F8A2E5E48DF9EEB /* LauncherStore.swift */,
 				58287D2DAF09D990C85F8242 /* LauncherView.swift */,
+				F3944799C8A7EBF67A5E8213 /* MicrosoftAccountStore.swift */,
 				3E9AF0C8BE8CB8637525F2E5 /* ModdedInstallStore.swift */,
 				C6CEC336B06E3660539E352C /* MultiplayerView.swift */,
 				F6788752924320A9E7714317 /* PCLComboBox.swift */,
@@ -380,6 +383,7 @@
 				6A28DF736B2053D135A16FBF /* LauncherLocalization.swift in Sources */,
 				E9338EB69FD545C47C4B6A79 /* LauncherStore.swift in Sources */,
 				9F87ABB58295CD7D1F39113B /* LauncherView.swift in Sources */,
+				144317C1537CD48CB91F0DAC /* MicrosoftAccountStore.swift in Sources */,
 				8B70A16F717C4D1D9AF871FB /* ModdedInstallStore.swift in Sources */,
 				C35BF4D5810B2DEA40E66636 /* MultiplayerView.swift in Sources */,
 				78164D5A05975CFFC9659E4D /* PCLComboBox.swift in Sources */,

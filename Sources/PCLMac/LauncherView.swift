@@ -66,10 +66,15 @@ struct LauncherView: View {
         .preferredColorScheme(.light)
         .tint(.pclBlue)
         .dropDestination(for: URL.self) { urls, _ in
-            guard urls.count == 1, let archive = urls.first, archive.isFileURL,
-                  ["zip", "mrpack"].contains(archive.pathExtension.lowercased()),
+            guard urls.count == 1, let file = urls.first, file.isFileURL,
                   !store.isBusy, !store.isGameRunning else { return false }
-            store.inspectModpackArchive(archive)
+            if store.page == .launch, store.loginMode == .offline, store.canSwitchLoginMode,
+               file.pathExtension.lowercased() == "png" {
+                store.importCustomSkin(from: file)
+                return true
+            }
+            guard ["zip", "mrpack"].contains(file.pathExtension.lowercased()) else { return false }
+            store.inspectModpackArchive(file)
             return true
         }
         .sheet(isPresented: $store.showLaunchConsent) { launchConsent }
@@ -87,13 +92,22 @@ struct LauncherView: View {
         }
     }
 
-    @ViewBuilder private var launchOverlay: some View {
-        HStack(alignment: .center, spacing: 26) {
+    private var launchOverlay: some View {
+        HStack(spacing: 0) {
+            if store.globalSettings.homeMode == "blank" {
+                Group {
+                    if store.loginMode == .offline {
+                        OfflinePlayerSkinPreview()
+                    } else {
+                        PlayerSkinPreview(account: store.microsoftAccount)
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Spacer(minLength: 0)
+            }
             PCLAnnouncementPanel()
-            PCLSkinModelPreview()
+                .padding(.vertical, 20).padding(.trailing, 30)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-        .padding(.trailing, 30)
     }
 
     private var manifestNeedsFetching: Bool {
@@ -176,34 +190,7 @@ struct LauncherView: View {
                     }
                 }
             }
-            PCLCard(title: "离线皮肤", collapsible: true, expanded: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("由于技术问题，此功能只保证对 1.19.2 以前的版本有效！")
-                        .font(.custom("PCL English", size: 12)).foregroundStyle(Color(red: 0.57, green: 0.40, blue: 0.12))
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(red: 1, green: 0.97, blue: 0.86), in: RoundedRectangle(cornerRadius: 3))
-                    HStack(spacing: 22) {
-                        Picker("离线皮肤", selection: $store.offlineSkinModel) {
-                            Text("随机").tag(OfflineSkinModel.automatic)
-                            Text("Steve").tag(OfflineSkinModel.steve)
-                            Text("Alex").tag(OfflineSkinModel.alex)
-                            Text("自定义").tag(OfflineSkinModel.custom)
-                        }.pickerStyle(.radioGroup).horizontalRadioGroupLayout().labelsHidden()
-                        PCLIconLabel("正版皮肤", icon: "Circle").foregroundStyle(.tertiary).help("此选项尚未移植")
-                    }.font(.custom("PCL English", size: 13))
-                    if store.offlineSkinModel == .custom {
-                        HStack(spacing: 12) {
-                            Spacer().frame(width: 103)
-                            Button("选择图片") { store.chooseCustomSkin() }.buttonStyle(PCLActionStyle(highlight: true))
-                            Button("清除") { store.clearCustomSkin() }.buttonStyle(PCLActionStyle()).disabled(!store.hasCustomSkin)
-                            Text(store.hasCustomSkin ? "已导入自定义皮肤（自动识别为\(store.customSkinIsSlim ? "细臂" : "宽臂")）" : "尚未选择皮肤图片")
-                                .font(.custom("PCL English", size: 12)).foregroundStyle(.secondary)
-                        }
-                        Text("自定义皮肤会在启动时打包为资源包并自动启用，无需联网，也不影响正版账号。")
-                            .font(.custom("PCL English", size: 12)).foregroundStyle(.secondary)
-                    }
-                }
-            }
+            PCLCard(title: "离线皮肤", collapsible: true, expanded: false) { OfflineSkinSettings() }
             PCLCard(title: "高级选项", collapsible: true, expanded: false) {
                 VStack(alignment: .leading, spacing: 13) {
                     HStack(spacing: 15) {
@@ -326,16 +313,28 @@ struct LauncherView: View {
                     .font(.custom("PCL English", size: 11)).foregroundStyle(.secondary).lineSpacing(4)
             }
             PCLCard(title: "功能说明", collapsible: true, expanded: false) {
-                Text("已提供原版游戏与 Forge、NeoForge、Fabric、Quilt 安装、本地整合包导入、补全文件、版本选择、Java 检测与下载、离线启动。版本设置支持组件修改、Mod 管理、完整 ZIP 与 Modrinth 整合包导出。社区资源支持 Mod、整合包、数据包、资源包与光影包的搜索、筛选、版本详情和下载安装，可自动补全必需前置 Mod。联机默认自动发现公共入口，支持 Scaffolding 大厅协议，并保留 Mac IPv6／局域网直连与原版 PCL 自定义节点模式。微软正版授权与 PCL 官方节点编号暂未接入。")
+                Text("已提供原版游戏与 Forge、NeoForge、Fabric、Quilt 安装、本地整合包导入、补全文件、版本选择、Java 检测与下载。可手动选择离线模式或 Microsoft 正版登录。使用正版模式或创建、加入联机房间时会验证账号和 Java 版游玩资格。版本设置支持组件修改、Mod 管理、完整 ZIP 与 Modrinth 整合包导出。社区资源支持 Mod、整合包、数据包、资源包与光影包的搜索、筛选、版本详情和下载安装，可自动补全必需前置 Mod。联机默认自动发现公共入口，支持 Scaffolding 大厅协议，并保留 Mac IPv6／局域网直连与原版 PCL 自定义节点模式。")
                     .font(.custom("PCL English", size: 12)).foregroundStyle(.secondary).lineSpacing(5)
             }
         }
     }
 
     private var launchConsent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("考虑一下正版？").font(.custom("PCL English", size: 19)).foregroundStyle(Color.pclBlue)
+        let launchButtonTitle = store.launchNeedsJava ? "下载 Java 并启动" : "启动游戏"
+        return VStack(alignment: .leading, spacing: 18) {
+            Text(store.loginMode == .offline ? "确认离线启动" : "确认正版启动")
+                .font(.custom("PCL English", size: 19)).foregroundStyle(Color.pclBlue)
             Divider()
+            if let version = store.selectedVersion {
+                Group {
+                    if store.loginMode == .offline {
+                        Text("将使用离线玩家名 \(store.offlineName) 启动 \(version.id)。创建或加入联机房间需要正版登录。")
+                    } else if let name = store.microsoftAccount.profileName {
+                        Text("将使用 \(name) 的 Minecraft Java 版档案启动 \(version.id)。")
+                    }
+                }
+                .font(.custom("PCL English", size: 13)).lineSpacing(5)
+            }
             Text("如果觉得 Minecraft 还不错，可以购买正版支持一下，毕竟开发游戏也真的很不容易……")
                 .font(.custom("PCL English", size: 13)).lineSpacing(5)
             Link("支持正版游戏！", destination: URL(string: "https://www.minecraft.net/store/minecraft-java-bedrock-edition-pc")!)
@@ -348,9 +347,174 @@ struct LauncherView: View {
             HStack {
                 Spacer()
                 Button("取消", role: .cancel) { store.showLaunchConsent = false }.buttonStyle(PCLActionStyle()).keyboardShortcut(.cancelAction)
-                Button(store.launchNeedsJava ? "下载 Java 并启动" : "继续离线启动") { store.launchGame() }.buttonStyle(PCLActionStyle(highlight: true)).keyboardShortcut(.defaultAction)
+                Button(store.text(launchButtonTitle)) { store.launchGame() }
+                    .buttonStyle(PCLActionStyle(highlight: true)).keyboardShortcut(.defaultAction)
+                    .disabled(!store.canLaunchWithCurrentIdentity)
             }.padding(.top, 4)
         }.padding(25).frame(width: 470)
     }
 
+}
+
+struct OfflineSkinSettings: View {
+    @EnvironmentObject private var store: LauncherStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("这些设置仅用于离线模式，不会更改正版角色的皮肤。")
+                .foregroundStyle(.secondary)
+            Picker("离线皮肤", selection: $store.offlineSkinModel) {
+                Text("自动").tag(OfflineSkinModel.automatic)
+                Text(verbatim: "Steve").tag(OfflineSkinModel.steve)
+                Text(verbatim: "Alex").tag(OfflineSkinModel.alex)
+                Text("自定义").tag(OfflineSkinModel.custom)
+            }.pickerStyle(.radioGroup).horizontalRadioGroupLayout().labelsHidden()
+            if store.offlineSkinModel == .custom {
+                HStack(spacing: 12) {
+                    if store.hasCustomSkin {
+                        PCLSkinAvatar(image: store.offlineSkinImage, isSlim: store.customSkinIsSlim)
+                            .frame(width: 36, height: 36)
+                        Text(store.customSkinIsSlim ? "细臂" : "宽臂").foregroundStyle(.secondary)
+                    }
+                    Button("选择图片", action: store.chooseCustomSkin).buttonStyle(PCLActionStyle(highlight: true))
+                    Button("清除", action: store.clearCustomSkin).buttonStyle(PCLActionStyle()).disabled(!store.hasCustomSkin)
+                }
+                Text("请选择 64×64 或 64×32 的 PNG 图片。离线启动时会自动启用对应的资源包。")
+                    .font(.custom("PCL English", size: 12)).foregroundStyle(.secondary)
+            }
+        }
+        .font(.custom("PCL English", size: 13))
+        .disabled(!store.canSwitchLoginMode)
+    }
+}
+
+/// Offline skin choices are local to this Mac. Keep this view independent of the
+/// Microsoft account so a cached online profile cannot appear in offline mode.
+private struct OfflinePlayerSkinPreview: View {
+    @EnvironmentObject private var store: LauncherStore
+    private static let choices: [OfflineSkinModel] = [.automatic, .steve, .alex, .custom]
+
+    var body: some View {
+        VStack(spacing: 9) {
+            Group {
+                if store.offlineSkinModel == .custom && !store.hasCustomSkin {
+                    Button(action: store.chooseCustomSkin) {
+                        VStack(spacing: 10) {
+                            PCLIcon("OpenFile").frame(width: 26, height: 26).foregroundStyle(Color.pclBlue)
+                            Text("点击选择或拖入 PNG 皮肤")
+                                .font(.custom("PCL English", size: 13).weight(.medium))
+                            Text("支持 64×64 与 64×32")
+                                .font(.custom("PCL English", size: 11)).foregroundStyle(.secondary)
+                        }
+                        .multilineTextAlignment(.center)
+                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(Color.pclBlue.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                        }
+                    }.buttonStyle(.plain).disabled(!store.canSwitchLoginMode)
+                } else {
+                    PCLSkinModelPreview(image: store.offlineSkinImage, isSlim: store.offlineSkinIsSlim)
+                }
+            }
+            .frame(width: 226, height: 350)
+            HStack(spacing: 10) {
+                stepButton(-1, label: "上一个离线皮肤")
+                Text("离线皮肤").foregroundStyle(.secondary)
+                switch store.offlineSkinModel {
+                case .automatic:
+                    Text("自动")
+                    Text(verbatim: store.offlineSkinIsSlim ? "Alex" : "Steve")
+                case .steve:
+                    Text(verbatim: "Steve")
+                case .alex:
+                    Text(verbatim: "Alex")
+                case .custom:
+                    Button(action: store.chooseCustomSkin) {
+                        Label("自定义", systemImage: "folder")
+                    }.buttonStyle(.plain).foregroundStyle(Color.pclBlue).help("选择图片")
+                }
+                stepButton(1, label: "下一个离线皮肤")
+            }
+            .font(.custom("PCL English", size: 13).weight(.medium))
+            .lineLimit(1).minimumScaleFactor(0.85)
+            .padding(.horizontal, 10).frame(height: 34)
+            .background(.regularMaterial, in: Capsule())
+            .disabled(!store.canSwitchLoginMode)
+            if store.offlineSkinModel == .custom && !store.hasCustomSkin {
+                Text("请选择离线皮肤").font(.custom("PCL English", size: 12)).foregroundStyle(.secondary)
+            }
+        }.padding(.horizontal, 8)
+    }
+
+    private func stepButton(_ offset: Int, label: LocalizedStringKey) -> some View {
+        Button {
+            let choices = Self.choices
+            guard let index = choices.firstIndex(of: store.offlineSkinModel) else { return }
+            store.offlineSkinModel = choices[(index + offset + choices.count) % choices.count]
+        } label: {
+            Image(systemName: offset < 0 ? "chevron.left" : "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 28).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(Color.pclBlue)
+        .help(Text(label)).accessibilityLabel(Text(label))
+    }
+}
+
+/// Default home and the account avatar sheet share the same signed-in texture.
+/// Switching the sample model never changes a profile or launch identity.
+struct PlayerSkinPreview: View {
+    @ObservedObject var account: MicrosoftAccountStore
+    var enlarged = false
+    @State private var sampleSlim = false
+
+    private var slim: Bool { account.isSignedIn ? account.skinIsSlim : sampleSlim }
+
+    var body: some View {
+        VStack(spacing: 9) {
+            PCLSkinModelPreview(image: account.skinImage, isSlim: slim)
+                .frame(width: enlarged ? 260 : 226, height: enlarged ? 380 : 350)
+            HStack(spacing: 12) {
+                if account.isSignedIn {
+                    if account.isLoadingSkin {
+                        ProgressView().controlSize(.small)
+                        Text("正在加载皮肤…")
+                    } else {
+                        if account.skinLoadFailed {
+                            Text("皮肤加载失败")
+                        } else if account.skinImage == nil {
+                            Text("默认皮肤")
+                        } else {
+                            Text(verbatim: account.profileName ?? "").lineLimit(1)
+                            Text(slim ? "细臂" : "宽臂").foregroundStyle(.secondary)
+                        }
+                        Button(action: account.refreshSkin) {
+                            Image(systemName: "arrow.clockwise").frame(width: 22, height: 24)
+                        }.buttonStyle(.plain).foregroundStyle(Color.pclBlue)
+                            .disabled(account.isRefreshing)
+                            .help("刷新正版皮肤").accessibilityLabel("刷新正版皮肤")
+                    }
+                } else {
+                    sampleButton("chevron.left", label: "上一个默认皮肤")
+                    Text("默认皮肤").foregroundStyle(.secondary)
+                    Text(verbatim: sampleSlim ? "Alex" : "Steve")
+                    sampleButton("chevron.right", label: "下一个默认皮肤")
+                }
+            }
+            .font(.custom("PCL English", size: 13).weight(.medium))
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .padding(.horizontal, 8)
+    }
+
+    private func sampleButton(_ symbol: String, label: LocalizedStringKey) -> some View {
+        Button { sampleSlim.toggle() } label: {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 28).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(Color.pclBlue)
+            .help(Text(label)).accessibilityLabel(Text(label))
+    }
 }

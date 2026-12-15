@@ -40,6 +40,32 @@ public struct JavaRuntime: Identifiable, Sendable, Hashable {
     }
 }
 
+/// A verified Java Edition profile and its expiring Minecraft Services game token.
+public struct MinecraftGameSession: Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    public let playerName: String
+    public let profileID: String
+    public let accessToken: String
+    public let xuid: String?
+    public let expiresAt: Date
+
+    init(playerName: String, profileID: String, accessToken: String, xuid: String? = nil, expiresAt: Date) {
+        self.playerName = playerName
+        self.profileID = profileID
+        self.accessToken = accessToken
+        self.xuid = xuid
+        self.expiresAt = expiresAt
+    }
+
+    public var description: String { "MinecraftGameSession(\(playerName))" }
+    public var debugDescription: String { description }
+}
+
+/// An absent or expired Microsoft session never selects offline mode.
+public enum LauncherLoginMode: String, Codable, Sendable {
+    case microsoft
+    case offline
+}
+
 public struct LaunchConfiguration: Sendable {
     public var gameDirectory: URL
     public var versionID: String
@@ -58,8 +84,10 @@ public struct LaunchConfiguration: Sendable {
     public var customInfo: String
     public var garbageCollector: String
     public var javaMajorVersion: Int?
+    public var onlineSession: MinecraftGameSession?
+    public var loginMode: LauncherLoginMode
 
-    public init(gameDirectory: URL, versionID: String, playerName: String, javaExecutable: URL, memoryMB: Int, width: Int = 1100, height: Int = 700, extraJVMArguments: String = "", offlineSkinModel: OfflineSkinModel = .automatic, runtimeGameDirectory: URL? = nil, extraGameArguments: String = "", serverAddress: String = "", customInfo: String = "", garbageCollector: String = "global", javaMajorVersion: Int? = nil, customSkinURL: URL? = nil, customSkinIsSlim: Bool = false) {
+    public init(gameDirectory: URL, versionID: String, playerName: String, javaExecutable: URL, memoryMB: Int, width: Int = 1100, height: Int = 700, extraJVMArguments: String = "", offlineSkinModel: OfflineSkinModel = .automatic, runtimeGameDirectory: URL? = nil, extraGameArguments: String = "", serverAddress: String = "", customInfo: String = "", garbageCollector: String = "global", javaMajorVersion: Int? = nil, customSkinURL: URL? = nil, customSkinIsSlim: Bool = false, onlineSession: MinecraftGameSession? = nil, loginMode: LauncherLoginMode = .microsoft) {
         self.gameDirectory = gameDirectory
         self.versionID = versionID
         self.playerName = playerName
@@ -77,6 +105,8 @@ public struct LaunchConfiguration: Sendable {
         self.customInfo = customInfo
         self.garbageCollector = garbageCollector
         self.javaMajorVersion = javaMajorVersion
+        self.onlineSession = onlineSession
+        self.loginMode = loginMode
     }
 }
 

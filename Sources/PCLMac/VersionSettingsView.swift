@@ -103,6 +103,7 @@ struct VersionSettingsView: View {
             PCLCard(title: "高级管理") {
                 actionGrid {
                     Button("导出启动脚本") { store.exportVersionLaunchScript() }
+                        .help("打开导出的 .command 会进入 PCL Mac，在确认身份和游玩资格后启动此版本。")
                     Button("补全文件") { store.repair(version) }.help("校验版本依赖文件，并重新下载缺失或校验失败的文件。")
                     Button("删除版本") { store.deleteVersion() }.buttonStyle(PCLActionStyle(destructive: true))
                 }.disabled(store.isBusy || store.isGameRunning)
@@ -129,7 +130,13 @@ struct VersionSettingsView: View {
             PCLCard(title: "启动选项") {
                 VStack(alignment: .leading, spacing: 12) {
                     settingRow("版本隔离") {
-                        PCLComboBox(title: "版本隔离", selection: $store.versionSettingsDraft.isolateGameDirectory, options: [
+                        PCLComboBox(title: "版本隔离", selection: Binding(
+                            get: { store.versionSettingsDraft.isolateGameDirectory },
+                            set: { isolated in
+                                if !isolated { store.versionSettingsDraft.automaticallyUpdateMods = false }
+                                store.versionSettingsDraft.isolateGameDirectory = isolated
+                            }
+                        ), options: [
                             .init(title: "开启", value: true), .init(title: "关闭", value: false)
                         ]).frame(maxWidth: .infinity).frame(height: 28)
                             .help("开启后，当前版本独立保存存档、Mod 等文件。")
@@ -197,10 +204,13 @@ struct VersionSettingsView: View {
 
             PCLCard(title: "服务器") {
                 VStack(spacing: 12) {
-                    settingRow("登录方式") { Text("仅离线登录").frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.secondary) }
+                    settingRow("登录方式") {
+                        Text(store.loginMode == .microsoft ? "Microsoft 正版账号" : "离线模式")
+                            .frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.secondary)
+                    }
                     settingRow("自动进入服务器") {
                         TextField("", text: $store.versionSettingsDraft.serverAddress).textFieldStyle(.roundedBorder)
-                            .help("填写服务器地址，可用英文冒号附加端口，例如 example.org:25565。离线账户无法连接要求正版验证的服务器。")
+                            .help("填写服务器地址，可用英文冒号附加端口，例如 example.org:25565。")
                     }
                 }.font(.custom("PCL English", size: 13))
             }

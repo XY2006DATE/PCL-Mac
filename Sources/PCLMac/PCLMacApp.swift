@@ -1,5 +1,8 @@
 import AppKit
+import PCLCore
 import SwiftUI
+
+private let launcherWindowID = "launcher"
 
 @main struct PCLMacApp: App {
     init() { PCLResources.registerFont() }
@@ -7,7 +10,7 @@ import SwiftUI
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("PCL Mac版") {
+        WindowGroup("PCL Mac版", id: launcherWindowID) {
             LauncherView().environmentObject(store)
                 .environment(\.locale, store.interfaceLocale)
                 .frame(minWidth: 940, minHeight: 600)
@@ -16,7 +19,7 @@ import SwiftUI
                     PCLWindowChrome().frame(width: 80, height: ClassicHeader.height)
                         .ignoresSafeArea(.container, edges: .top)
                 }
-                .task { appDelegate.store = store; await store.start() }
+                .modifier(LauncherWindowLifecycle(store: store, appDelegate: appDelegate))
         }
         .defaultSize(width: 1080, height: 640)
         .windowStyle(.hiddenTitleBar)
@@ -36,8 +39,59 @@ import SwiftUI
     }
 }
 
+private struct LauncherWindowLifecycle: ViewModifier {
+    @Environment(\.openWindow) private var openWindow
+    let store: LauncherStore
+    let appDelegate: AppDelegate
+
+    func body(content: Content) -> some View {
+        content.task { [openWindow] in
+            appDelegate.attachStore(store, reopenWindow: { openWindow(id: launcherWindowID) })
+            await store.start()
+        }
+    }
+}
+
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    weak var store: LauncherStore?
+    private weak var store: LauncherStore?
+    private var pendingLaunchURL: URL?
+    private var reopenWindow: (() -> Void)?
+
+    func attachStore(_ store: LauncherStore, reopenWindow: @escaping () -> Void) {
+        self.store = store
+        self.reopenWindow = reopenWindow
+        if let url = pendingLaunchURL {
+            pendingLaunchURL = nil
+            routeLaunchURL(url, to: store)
+            showLauncherWindow(in: .shared)
+        }
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.last(where: { $0.scheme == VersionLaunchRequest.scheme }) else { return }
+        guard let store else {
+            pendingLaunchURL = url
+            return
+        }
+        showLauncherWindow(in: application)
+        routeLaunchURL(url, to: store)
+    }
+
+    private func showLauncherWindow(in application: NSApplication) {
+        application.activate()
+        if let window = application.windows.first(where: { $0.canBecomeMain }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            reopenWindow?()
+        }
+    }
+
+    private func routeLaunchURL(_ url: URL, to store: LauncherStore) {
+        do { try store.requestVersionLaunch(VersionLaunchRequest(url: url)) }
+        catch { store.report(error) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         PCLResources.registerFont()
         NSApplication.shared.setActivationPolicy(.regular)

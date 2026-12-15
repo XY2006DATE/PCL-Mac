@@ -269,7 +269,7 @@ public enum OfflineSkinResourcePack {
     }
 
     public static func synchronize(configuration: LaunchConfiguration, metadata: [String: Any], runtimeDirectory: URL) throws {
-        if configuration.offlineSkinModel == .custom,
+        if try configuration.validatedSession() == nil, configuration.offlineSkinModel == .custom,
            let skin = configuration.customSkinURL, FileManager.default.fileExists(atPath: skin.path) {
             try apply(skin: skin, isSlim: configuration.customSkinIsSlim, metadata: metadata, runtimeDirectory: runtimeDirectory)
         } else {

@@ -100,6 +100,103 @@ final class MicrosoftAuthenticationTests: XCTestCase {
         XCTAssertTrue(fixture.isExhausted)
     }
 
+    func testDeviceCodeHandshakeRetriesOnceButCertificateAndDNSFailuresDoNotRetry() async throws {
+        let route = "login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
+        let device = AuthenticationResponse(route, body: Self.deviceCode) { request in
+            XCTAssertEqual(Self.form(request)["client_id"], Self.clientID)
+        }
+        let recovered = AuthenticationResponses([device.failing(.secureConnectionFailed), device])
+        let code = try await makeAuthentication(recovered).requestDeviceCode()
+        XCTAssertEqual(code.userCode, "TEST-1234")
+        XCTAssertTrue(recovered.isExhausted)
+
+        for failure in [URLError.Code.secureConnectionFailed, .serverCertificateUntrusted, .cannotFindHost, .notConnectedToInternet] {
+            let fixture = AuthenticationResponses(Array(repeating: device.failing(failure),
+                                                        count: failure == .secureConnectionFailed ? 2 : 1))
+            do {
+                _ = try await makeAuthentication(fixture).requestDeviceCode()
+                XCTFail("Failed device request unexpectedly succeeded")
+            } catch let error as MicrosoftAuthenticationError {
+                XCTAssertEqual(error, .transportFailure(.deviceCode, code: failure.rawValue))
+                XCTAssertFalse(error.requiresNewSignIn)
+                XCTAssertFalse(error.localizedDescription.contains("sensitive-fixture-value"))
+            }
+            XCTAssertTrue(fixture.isExhausted)
+        }
+    }
+
+    func testAuthorizationTimeoutBacksOffAndConnectionLossReportsThePollingStage() async throws {
+        let poll = AuthenticationResponse("login.microsoftonline.com/consumers/oauth2/v2.0/token", body: Self.microsoftToken) { request in
+            XCTAssertEqual(Self.form(request)["device_code"], "fixture+device&code")
+        }
+        let fixture = AuthenticationResponses([
+            .init("login.microsoftonline.com/consumers/oauth2/v2.0/devicecode", body: Self.deviceCode),
+            poll.failing(.timedOut), poll.failing(.networkConnectionLost)
+        ])
+        let auth = makeAuthentication(fixture)
+        let code = try await auth.requestDeviceCode()
+        let started = ContinuousClock.now
+        do {
+            _ = try await auth.completeSignIn(code)
+            XCTFail("A broken polling connection must not authenticate")
+        } catch let error as MicrosoftAuthenticationError {
+            XCTAssertEqual(error, .transportFailure(.authorization, code: URLError.Code.networkConnectionLost.rawValue))
+            XCTAssertFalse(error.localizedDescription.contains("fixture+device&code"))
+        }
+        // The fixture specifies a one-second interval, then two seconds after a timeout.
+        XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(2_750))
+        XCTAssertTrue(fixture.isExhausted)
+    }
+
+    func testTransportFailuresIdentifyEachRefreshStageAndNeverReplayInterruptedPosts() async {
+        let chain = [AuthenticationResponse("login.microsoftonline.com/consumers/oauth2/v2.0/token", body: Self.microsoftToken)]
+            + Self.exchangeResponses()
+        let cases: [(MicrosoftAuthenticationError.Stage, URLError.Code)] = [
+            (.refresh, .timedOut), (.xbox, .cannotConnectToHost), (.xsts, .serverCertificateHasBadDate),
+            (.minecraftLogin, .networkConnectionLost), (.entitlements, .dnsLookupFailed), (.profile, .timedOut)
+        ]
+        for (index, (stage, failure)) in cases.enumerated() {
+            let fixture = AuthenticationResponses(Array(chain.prefix(index)) + [chain[index].failing(failure)])
+            let expected = MicrosoftAuthenticationError.transportFailure(stage, code: failure.rawValue)
+            XCTAssertFalse(expected.requiresNewSignIn)
+            await assertRefresh(fixture, failsWith: expected)
+        }
+    }
+
+    func testTLSFallbackAndInterruptedReadsResumeAtTheFailedEndpoint() async throws {
+        let responses = Self.exchangeResponses()
+        let fixture = AuthenticationResponses([
+            .init("login.microsoftonline.com/consumers/oauth2/v2.0/token", body: Self.microsoftToken),
+            responses[0], responses[1].failing(.secureConnectionFailed), responses[1], responses[2],
+            responses[3].failing(.networkConnectionLost), responses[3],
+            responses[4].failing(.networkConnectionLost), responses[4]
+        ])
+        let session = try await makeAuthentication(fixture).refresh(refreshToken: "old")
+        XCTAssertEqual(session.profileName, "FixturePlayer")
+        XCTAssertTrue(fixture.isExhausted)
+    }
+
+    func testInterruptedGETRetriesOnlyOnceAndHTTPRejectionIsFinal() async {
+        let responses = Self.exchangeResponses()
+        let prefix = [AuthenticationResponse("login.microsoftonline.com/consumers/oauth2/v2.0/token", body: Self.microsoftToken)]
+            + Array(responses.prefix(4))
+        let interrupted = responses[4].failing(.networkConnectionLost)
+        await assertRefresh(AuthenticationResponses(prefix + [interrupted, interrupted]),
+            failsWith: .transportFailure(.profile, code: URLError.Code.networkConnectionLost.rawValue))
+        let unavailable = AuthenticationResponse(responses[4].route, status: 503, body: "sensitive-fixture-value")
+        await assertRefresh(AuthenticationResponses(prefix + [unavailable]), failsWith: .serviceRejected(.minecraft, status: 503))
+    }
+
+    func testTLSFallbackCancellationIsNotReportedAsAnAuthenticationFailure() async throws {
+        let token = AuthenticationResponse("login.microsoftonline.com/consumers/oauth2/v2.0/token", body: Self.microsoftToken)
+        let fixture = AuthenticationResponses([token.failing(.secureConnectionFailed), token.failing(.cancelled)])
+        do {
+            _ = try await makeAuthentication(fixture).refresh(refreshToken: "old")
+            XCTFail("Cancellation must stop the exchange")
+        } catch is CancellationError {}
+        XCTAssertTrue(fixture.isExhausted)
+    }
+
     func testClassifiesRevocationRejectionAndMissingJavaAccessWithoutExposingBodies() async throws {
         let oauth = AuthenticationResponses([
             .init("login.microsoftonline.com/consumers/oauth2/v2.0/token", status: 400,
@@ -118,6 +215,15 @@ final class MicrosoftAuthenticationTests: XCTestCase {
                   body: #"{"errorMessage":"Invalid app registration: sensitive-fixture-value"}"#)
         ])
         await assertRefresh(approval, failsWith: .minecraftAPIApprovalRequired)
+        let rejection = MicrosoftAuthenticationError.minecraftAPIApprovalRequired
+        XCTAssertTrue(rejection.localizedDescription.contains("Invalid app registration"))
+        XCTAssertFalse(rejection.requiresNewSignIn)
+
+        let forbidden = AuthenticationResponses([token] + Self.exchangeResponses().prefix(2) + [
+            .init("api.minecraftservices.com/authentication/login_with_xbox", status: 403,
+                  body: #"{"errorMessage":"Forbidden"}"#)
+        ])
+        await assertRefresh(forbidden, failsWith: .serviceRejected(.minecraft, status: 403))
 
         let license = AuthenticationResponses([token] + Self.exchangeResponses().prefix(3) + [
             .init("api.minecraftservices.com/entitlements/mcstore", body: #"{"items":[{"name":"game_minecraft_bedrock"}]}"#)
@@ -219,12 +325,19 @@ private struct AuthenticationResponse {
     let status: Int
     let body: String
     let validate: (URLRequest) -> Void
+    private(set) var failure: URLError.Code?
 
     init(_ route: String, status: Int = 200, body: String, validate: @escaping (URLRequest) -> Void = { _ in }) {
         self.route = route
         self.status = status
         self.body = body
         self.validate = validate
+    }
+
+    func failing(_ code: URLError.Code) -> Self {
+        var response = self
+        response.failure = code
+        return response
     }
 }
 
@@ -279,6 +392,14 @@ private final class AuthenticationProtocol: URLProtocol {
         XCTAssertEqual((url.host ?? "") + url.path, next.route)
         XCTAssertEqual(url.scheme, "https")
         next.validate(request)
+        if let code = next.failure {
+            let error = URLError(code, userInfo: [
+                NSLocalizedDescriptionKey: "sensitive-fixture-value",
+                NSURLErrorFailingURLStringErrorKey: "https://example.invalid/?token=sensitive-fixture-value"
+            ])
+            client?.urlProtocol(self, didFailWithError: error)
+            return
+        }
         let response = HTTPURLResponse(url: url, statusCode: next.status, httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(next.body.utf8))

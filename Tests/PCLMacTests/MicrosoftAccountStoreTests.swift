@@ -99,7 +99,8 @@ final class MicrosoftAccountStoreTests: XCTestCase {
         let store = fixture.makeStore()
         XCTAssertEqual(store.profileName, "PlayerOne")
         XCTAssertFalse(store.hasVerifiedSession)
-        for (scenario, expected) in [("offline", MicrosoftAuthenticationError.networkUnavailable), ("unlicensed", .javaLicenseRequired)] {
+        let offline = MicrosoftAuthenticationError.transportFailure(.refresh, code: URLError.notConnectedToInternet.rawValue)
+        for (scenario, expected) in [("offline", offline), ("unlicensed", .javaLicenseRequired)] {
             fixture.scenario = scenario
             do {
                 _ = try await store.gameSession()

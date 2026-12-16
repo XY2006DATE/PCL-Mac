@@ -11,18 +11,17 @@ enum PCLAnnouncement {
         let detail: String
     }
 
-    private static let release = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.4"
+    private static let release = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.5"
     static let version = "v" + release
     static let title = "PCL Mac版 " + release
-    static let date = "2026 年 12 月 15 日"
+    static let date = "2026 年 12 月 16 日"
     static let summary = "这是 Plain Craft Launcher 的第三方 SwiftUI 重构，原作者为龙腾猫跃。"
     static let changes: [Change] = [
-        Change(title: "登录方式", detail: "启动页可切换离线模式和 Microsoft 正版登录，并记住上次选择。"),
-        Change(title: "皮肤预览", detail: "支持 3D 角色预览。离线模式可切换默认皮肤或导入 PNG。"),
-        Change(title: "Mod 自动更新", detail: "可在 Mod 管理页检查 Modrinth 更新。隔离实例支持启动前自动更新，替换前会备份旧文件。"),
-        Change(title: "启动脚本", detail: "新版 .command 会打开 PCL Mac，按当前选择的登录方式启动。")
+        Change(title: "正版登录", detail: "内置应用已获 Mojang 批准。可使用拥有 Minecraft Java 版游玩资格的 Microsoft 账号登录。"),
+        Change(title: "连接重试", detail: "改善部分代理环境下的登录连接。读取玩家档案或游玩资格时如遇断线，会自动重试一次。"),
+        Change(title: "错误提示", detail: "登录时遇到网络问题会显示出错步骤和错误码，方便排查。")
     ]
-    static let limitation = "内置应用仍待 Mojang 审批，正版登录和联机房间暂不可用。离线模式可正常使用。"
+    static let limitation = "正版登录需通过 Minecraft 服务验证才能使用联机房间。你也可以选择离线模式。"
 }
 
 struct PCLAnnouncementPanel: View {

@@ -4,14 +4,15 @@ import Foundation
 /// TLS 1.3. Trust evaluation, redirect policy and all other session settings stay
 /// with the caller, including the delegate transport used for progress reporting.
 public enum PCLHTTPS {
-    public static func data(for request: URLRequest, session: URLSession = .shared) async throws -> (Data, URLResponse) {
+    public static func data(for request: URLRequest, session: URLSession = .shared,
+                            delegate: URLSessionTaskDelegate? = nil) async throws -> (Data, URLResponse) {
         try validateHTTPS(request)
-        do { return try await session.data(for: request) }
+        do { return try await session.data(for: request, delegate: delegate) }
         catch let error as URLError where error.code == .secureConnectionFailed {
             try Task.checkCancellation()
             let fallback = tls12Session(copying: session)
             defer { fallback.finishTasksAndInvalidate() }
-            return try await fallback.data(for: request)
+            return try await fallback.data(for: request, delegate: delegate)
         }
     }
 

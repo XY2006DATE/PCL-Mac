@@ -53,7 +53,7 @@ open ".build/dist.noindex/PCL Mac版.app"
 
 ### 用自己的 Microsoft 账号登录
 
-启动器默认使用已注册的 `PCL-MAC` 应用。玩家无需注册应用或填写 Client ID。**目前尚未确认 Mojang 已批准该应用访问 Minecraft API**，获批后将用正版账号实测完整流程。
+启动器内置的 `PCL-MAC` 应用已获 Mojang 批准访问 Minecraft 服务。玩家无需注册应用或填写 Client ID。Microsoft 授权页可能仍显示发布者“未验证”。请确认是自己发起的登录，核对 Microsoft 官方域名、应用名称和请求的权限后再授权。
 
 1. 在启动页选择“正版登录”，点“使用 Microsoft 登录”。启动器会自动复制一次性代码，并在系统默认浏览器打开 Microsoft 验证页。
 2. 在验证页粘贴代码，使用自己拥有 Minecraft Java 版游玩资格的个人 Microsoft 账号登录并授权。只在 Microsoft 网页上输入账号和密码。

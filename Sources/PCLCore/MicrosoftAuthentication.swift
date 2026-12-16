@@ -35,6 +35,26 @@ public enum MicrosoftAuthenticationError: LocalizedError, Equatable, Sendable {
         case minecraft = "Minecraft"
     }
 
+    /// Only fixed stage names and numeric URL error codes may reach the UI.
+    public enum Stage: String, Sendable {
+        case deviceCode = "获取 Microsoft 登录码"
+        case authorization = "确认 Microsoft 授权"
+        case refresh = "续期 Microsoft 登录"
+        case xbox = "Xbox Live 登录"
+        case xsts = "Xbox XSTS 验证"
+        case minecraftLogin = "Minecraft 登录"
+        case entitlements = "验证 Java 版购买资格"
+        case profile = "读取 Minecraft 玩家档案"
+
+        var service: Service {
+            switch self {
+            case .deviceCode, .authorization, .refresh: return .microsoft
+            case .xbox, .xsts: return .xbox
+            case .minecraftLogin, .entitlements, .profile: return .minecraft
+            }
+        }
+    }
+
     case invalidClientID
     case clientConfigurationRejected
     case deviceCodeExpired
@@ -49,7 +69,7 @@ public enum MicrosoftAuthenticationError: LocalizedError, Equatable, Sendable {
     case javaLicenseRequired
     case javaProfileRequired
     case networkUnavailable
-    case networkTimeout
+    case transportFailure(Stage, code: Int)
     case serviceRejected(Service, status: Int)
     case invalidResponse(Service)
 
@@ -74,12 +94,26 @@ public enum MicrosoftAuthenticationError: LocalizedError, Equatable, Sendable {
         case .xboxFamilyPermissionRequired: return "此账户受到 Xbox 家庭限制，请让家庭组织者检查在线游戏权限。"
         case .xboxRegionUnavailable: return "此账户所在地区暂时无法使用 Xbox Live。"
         case .xboxAgeVerificationRequired: return "请先在 Microsoft 或 Xbox 完成年龄验证。"
-        case .minecraftAPIApprovalRequired: return "此启动器尚未获准访问 Minecraft 服务，请等待开发者完成审批。"
+        case .minecraftAPIApprovalRequired: return "Minecraft 登录接口拒绝了当前应用注册（HTTP 403，Invalid app registration）。请核对启动器的 Client ID 和 Mojang 白名单。"
         case .minecraftAccountSuspended: return "Minecraft 已暂停此账户的访问权限。"
         case .javaLicenseRequired: return "此账户当前没有 Minecraft Java 版游玩资格。"
         case .javaProfileRequired: return "此账户尚未创建 Minecraft Java 版玩家档案，请先在官网或官方启动器中设置。"
         case .networkUnavailable: return "无法连接认证服务，请检查网络后重试。"
-        case .networkTimeout: return "连接认证服务超时，请重试。"
+        case .transportFailure(let stage, let code):
+            let message: String
+            switch URLError.Code(rawValue: code) {
+            case .secureConnectionFailed: message = "TLS 握手失败，请检查代理或切换网络后重试。"
+            case .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+                 .serverCertificateNotYetValid, .clientCertificateRejected, .clientCertificateRequired:
+                message = "证书验证失败，请检查系统时间与网络设置。"
+            case .timedOut: message = "连接超时，请重试。"
+            case .cannotFindHost, .dnsLookupFailed: message = "域名解析失败，请检查 DNS 设置。"
+            case .cannotConnectToHost: message = "无法连接服务器，请检查网络或代理。"
+            case .networkConnectionLost: message = "网络连接已中断，请重试。"
+            case .notConnectedToInternet: message = "未连接到互联网，请检查网络。"
+            default: message = "无法连接认证服务，请检查网络后重试。"
+            }
+            return "\(NSLocalizedString(stage.rawValue, comment: "")) (\(code))\n\(NSLocalizedString(message, comment: ""))"
         case .serviceRejected(let service, let status): return "\(service.rawValue) 认证请求失败（HTTP \(status)）。"
         case .invalidResponse(let service): return "\(service.rawValue) 返回了无法读取的认证数据。"
         }
@@ -120,7 +154,7 @@ public struct MicrosoftAuthentication: Sendable {
 
     public func requestDeviceCode() async throws -> MicrosoftDeviceCode {
         guard let clientID else { throw MicrosoftAuthenticationError.invalidClientID }
-        let reply = try await send(formRequest(Self.deviceEndpoint, fields: [("client_id", clientID), ("scope", Self.scope)]))
+        let reply = try await send(formRequest(Self.deviceEndpoint, fields: [("client_id", clientID), ("scope", Self.scope)]), at: .deviceCode)
         guard reply.succeeded else { throw microsoftError(reply, refreshing: false) }
         let response: DeviceResponse = try decode(reply.data, from: .microsoft)
         guard !response.deviceCode.isEmpty, !response.userCode.isEmpty, response.expiresIn > 0,
@@ -144,8 +178,8 @@ public struct MicrosoftAuthentication: Sendable {
             guard deviceCode.expiresAt.timeIntervalSinceNow > 0 else { break }
 
             let reply: Reply
-            do { reply = try await send(request) }
-            catch MicrosoftAuthenticationError.networkTimeout {
+            do { reply = try await send(request, at: .authorization) }
+            catch MicrosoftAuthenticationError.transportFailure(.authorization, let code) where code == URLError.timedOut.rawValue {
                 // RFC 8628 requires a lower polling frequency after a timeout.
                 interval *= 2
                 continue
@@ -171,7 +205,7 @@ public struct MicrosoftAuthentication: Sendable {
         guard !refreshToken.isEmpty else { throw MicrosoftAuthenticationError.reauthenticationRequired }
         let request = formRequest(Self.tokenEndpoint, fields: [("client_id", clientID),
             ("grant_type", "refresh_token"), ("refresh_token", refreshToken), ("scope", Self.scope)])
-        let reply = try await send(request)
+        let reply = try await send(request, at: .refresh)
         guard reply.succeeded else { throw microsoftError(reply, refreshing: true) }
         return try await minecraftSession(try decode(reply.data, from: .microsoft), previousRefreshToken: refreshToken)
     }
@@ -184,7 +218,7 @@ public struct MicrosoftAuthentication: Sendable {
     }
 
     private func fetchProfile(accessToken: String) async throws -> Profile {
-        let reply = try await send(bearerRequest(Self.profileEndpoint, token: accessToken))
+        let reply = try await send(bearerRequest(Self.profileEndpoint, token: accessToken), at: .profile)
         if reply.status == 404 { throw MicrosoftAuthenticationError.javaProfileRequired }
         try requireSuccess(reply, from: .minecraft)
         return try decode(reply.data, from: .minecraft)
@@ -206,7 +240,7 @@ public struct MicrosoftAuthentication: Sendable {
         guard let identity = xsts.displayClaims.users.first, let userHash = identity.uhs, !userHash.isEmpty,
               userHash == user.displayClaims.users.first?.uhs else { throw MicrosoftAuthenticationError.invalidResponse(.xbox) }
 
-        let login = try await send(jsonRequest(Self.minecraftEndpoint, payload: ["identityToken": "XBL3.0 x=\(userHash);\(xsts.token)"]))
+        let login = try await send(jsonRequest(Self.minecraftEndpoint, payload: ["identityToken": "XBL3.0 x=\(userHash);\(xsts.token)"]), at: .minecraftLogin)
         if login.status == 403 {
             let failure = try? JSONDecoder().decode(MinecraftFailure.self, from: login.data)
             if failure?.details?.reason == "ACCOUNT_SUSPENDED" { throw MicrosoftAuthenticationError.minecraftAccountSuspended }
@@ -219,7 +253,7 @@ public struct MicrosoftAuthentication: Sendable {
         guard !game.accessToken.isEmpty, game.expiresIn > 0 else { throw MicrosoftAuthenticationError.invalidResponse(.minecraft) }
         let expiresAt = Date().addingTimeInterval(game.expiresIn)
 
-        let license = try await send(bearerRequest(Self.entitlementsEndpoint, token: game.accessToken))
+        let license = try await send(bearerRequest(Self.entitlementsEndpoint, token: game.accessToken), at: .entitlements)
         try requireSuccess(license, from: .minecraft)
         let entitlements: Entitlements = try decode(license.data, from: .minecraft)
         guard entitlements.items.contains(where: { $0.name == "game_minecraft" || $0.name == "product_minecraft" }) else {
@@ -241,7 +275,7 @@ public struct MicrosoftAuthentication: Sendable {
     private func xboxSignIn(url: URL, payload: [String: Any]) async throws -> XboxToken {
         var request = try jsonRequest(url, payload: payload)
         request.setValue("1", forHTTPHeaderField: "x-xbl-contract-version")
-        let reply = try await send(request)
+        let reply = try await send(request, at: url == Self.xstsEndpoint ? .xsts : .xbox)
         if !reply.succeeded, let failure = try? JSONDecoder().decode(XboxFailure.self, from: reply.data) {
             switch failure.XErr {
             case 2148916233: throw MicrosoftAuthenticationError.xboxProfileRequired
@@ -277,20 +311,29 @@ public struct MicrosoftAuthentication: Sendable {
         catch { throw MicrosoftAuthenticationError.invalidResponse(service) }
     }
 
-    private func send(_ request: URLRequest) async throws -> Reply {
+    private func send(_ request: URLRequest, at stage: MicrosoftAuthenticationError.Stage) async throws -> Reply {
         try Task.checkCancellation()
         let (data, response): (Data, URLResponse)
-        do { (data, response) = try await session.data(for: request, delegate: AuthenticationRedirectPolicy.shared) }
-        catch let error as URLError {
+        let policy = AuthenticationRedirectPolicy.shared
+        do {
+            do {
+                (data, response) = try await PCLHTTPS.data(for: request, session: session, delegate: policy)
+            } catch let error as URLError where error.code == .networkConnectionLost && request.httpMethod == "GET" {
+                // The server may already have consumed a POST. Only replay read-only requests after a disconnect.
+                try Task.checkCancellation()
+                (data, response) = try await session.data(for: request, delegate: policy)
+            }
+        } catch let error as URLError {
             if Task.isCancelled || error.code == .cancelled { throw CancellationError() }
-            if error.code == .timedOut { throw MicrosoftAuthenticationError.networkTimeout }
-            throw MicrosoftAuthenticationError.networkUnavailable
+            throw MicrosoftAuthenticationError.transportFailure(stage, code: error.code.rawValue)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             try Task.checkCancellation()
             throw MicrosoftAuthenticationError.networkUnavailable
         }
         try Task.checkCancellation()
-        guard let response = response as? HTTPURLResponse else { throw MicrosoftAuthenticationError.networkUnavailable }
+        guard let response = response as? HTTPURLResponse else { throw MicrosoftAuthenticationError.invalidResponse(stage.service) }
         return Reply(data: data, status: response.statusCode)
     }
 
